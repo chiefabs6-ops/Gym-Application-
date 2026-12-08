@@ -3,6 +3,7 @@ import {
   normalizeGroups,
   type SetRow,
   type TemplateExercise,
+  type SetType,
   type WorkoutTemplateRow,
 } from '@gym/shared';
 import { db } from '../client';
@@ -17,6 +18,7 @@ import {
   type RowPatch,
   type StagedMutation,
 } from '../mutate';
+import { matchPrevious } from '../matchPrevious';
 import { getUserId } from './user';
 
 /**
@@ -337,9 +339,10 @@ export async function prepareNextSet(sessionId: string, fromIndex: number): Prom
       reps: number | null;
       duration_s: number | null;
       distance_m: number | null;
+      set_type: SetType;
     }>(
       `SELECT s.id, se.id AS se_id, se.exercise_id, se.rest_seconds, se.order_index AS ex_order, s.is_completed,
-              s.weight_kg, s.reps, s.duration_s, s.distance_m
+              s.weight_kg, s.reps, s.duration_s, s.distance_m, s.set_type
        FROM sets s JOIN session_exercises se ON se.id = s.session_exercise_id
        WHERE se.session_id = ? AND s.deleted_at IS NULL AND se.deleted_at IS NULL
        ORDER BY se.order_index, s.order_index`,
@@ -362,12 +365,14 @@ export async function prepareNextSet(sessionId: string, fromIndex: number): Prom
     }
     if (!target) return [];
 
-    const position = rows.filter((r) => r.se_id === target!.se_id).findIndex((r) => r.id === target!.id);
+    const exRows = rows.filter((r) => r.se_id === target!.se_id);
+    const position = exRows.findIndex((r) => r.id === target!.id);
     const previous = await db.getAllAsync<{
       weight_kg: number | null;
       reps: number | null;
       duration_s: number | null;
       distance_m: number | null;
+      set_type: SetType;
     }>(
       `WITH last AS (
          SELECT se.id FROM session_exercises se JOIN workout_sessions ws ON ws.id = se.session_id
@@ -375,12 +380,12 @@ export async function prepareNextSet(sessionId: string, fromIndex: number): Prom
            AND ws.end_time IS NOT NULL
          ORDER BY ws.start_time DESC LIMIT 1
        )
-       SELECT weight_kg, reps, duration_s, distance_m FROM sets
+       SELECT weight_kg, reps, duration_s, distance_m, set_type FROM sets
        WHERE session_exercise_id IN (SELECT id FROM last) AND deleted_at IS NULL AND is_completed = 1
        ORDER BY order_index`,
       [target.exercise_id, sessionId],
     );
-    const ghost = previous[position];
+    const ghost = matchPrevious(exRows, previous)[position];
     result = { setId: target.id, exerciseIndex: exerciseOrder.indexOf(target.se_id), restSeconds: target.rest_seconds };
     if (!ghost) return [];
     const patch: RowPatch<'sets'> = {};

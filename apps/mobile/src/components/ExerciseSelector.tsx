@@ -6,6 +6,7 @@ import { useLiveQuery } from '../db/useLiveQuery';
 import { colors } from '../theme';
 import { shortDay } from './dates';
 import { ExerciseEditorSheet, type ExerciseEditorTarget } from './ExerciseEditorSheet';
+import { GlowBackground } from './GlowBackground';
 
 export type ExerciseListItem = Pick<ExerciseDefinitionRow, 'id' | 'name' | 'primary_muscle' | 'equipment' | 'tracking_type'>;
 type Row = ExerciseListItem & Pick<ExerciseDefinitionRow, 'archived_at'> & { custom: number };
@@ -134,9 +135,10 @@ export function ExerciseSelector({ visible, onClose, onSelect, onSelectMany }: P
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={close}>
-      <View className="flex-1 bg-surface pt-12">
+      <View className="flex-1 pt-12">
+        <GlowBackground />
         <View className="flex-row items-center gap-3 px-4 pb-2.5">
-          <View className="flex-1 flex-row items-center gap-2 rounded-lg bg-surface-raised px-3">
+          <View className="flex-1 flex-row items-center gap-2 rounded-lg bg-surface-raised border border-surface-border border-t-surface-highlight px-3">
             <Search size={16} color={colors.muted} />
             <TextInput
               value={query}
@@ -186,7 +188,7 @@ export function ExerciseSelector({ visible, onClose, onSelect, onSelectMany }: P
         </View>
 
         {showArchived && (
-          <View className="mx-4 mb-2 flex-row items-center gap-2 rounded-lg bg-surface-raised px-3 py-2">
+          <View className="mx-4 mb-2 flex-row items-center gap-2 rounded-lg bg-surface-raised border border-surface-border border-t-surface-highlight px-3 py-2">
             <Archive size={14} color={colors.muted} />
             <Text className="flex-1 text-sm text-ink-muted">Archived exercises. Tap one to restore or edit it.</Text>
           </View>

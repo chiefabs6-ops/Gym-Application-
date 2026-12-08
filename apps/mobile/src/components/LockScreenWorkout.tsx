@@ -20,6 +20,8 @@ import { IntervalRunBanner } from './IntervalRunBanner';
 import { updateSet } from '../db/repositories/workouts';
 import { useLiveQuery } from '../db/useLiveQuery';
 import { usePreviousPerformance } from '../db/usePreviousPerformance';
+import { matchPrevious } from '../db/matchPrevious';
+import { parseSetNumber } from './setNumber';
 import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
 import { useRestTimer, useRestTimerStore } from '../state/restTimerStore';
 import { useSettingsStore, useUnits } from '../state/settingsStore';
@@ -123,8 +125,8 @@ function LockedWorkout({ sessionId }: { sessionId: string }) {
   const targetPos = target ? exSets.indexOf(target) : -1;
 
   const previousSource = useSettingsStore((s) => s.previous_source);
-  const previous = usePreviousPerformance(exercise?.exercise_id ?? '', sessionId, previousSource, sessionRows[0]?.template_id ?? null);
-  const ghost = targetPos >= 0 ? previous[targetPos] : undefined;
+  const lastTime = usePreviousPerformance(exercise?.exercise_id ?? '', sessionId, previousSource, sessionRows[0]?.template_id ?? null);
+  const ghost = targetPos >= 0 ? matchPrevious(exSets, lastTime)[targetPos] : undefined;
 
   if (!exercise) {
     return (
@@ -231,7 +233,7 @@ function Shell({ startedAt, children }: { startedAt: number | null; children: Re
   return (
     <View className="flex-1 bg-surface px-5 pb-6 pt-12">
       <View className="mb-6 flex-row items-center gap-3">
-        <View className="h-9 w-9 items-center justify-center rounded-full bg-surface-raised">
+        <View className="h-9 w-9 items-center justify-center rounded-full bg-surface-elevated">
           <Lock size={16} color={colors.muted} />
         </View>
         <View className="flex-1">
@@ -240,7 +242,7 @@ function Shell({ startedAt, children }: { startedAt: number | null; children: Re
         </View>
         <Pressable
           onPress={() => void requestUnlock()}
-          className="flex-row items-center gap-1.5 rounded-xl bg-surface-raised px-3 py-2 active:opacity-70"
+          className="flex-row items-center gap-1.5 rounded-xl bg-surface-elevated px-3 py-2 active:opacity-70"
           accessibilityLabel="Unlock the phone to open the full app"
         >
           <Unlock size={15} color={colors.ink} />
@@ -266,7 +268,7 @@ function RestCard() {
         <Text className="text-xs font-semibold uppercase tracking-widest text-accent">Rest</Text>
         <Text className="text-3xl font-bold tabular-nums text-ink">{formatDuration(Math.ceil(remainingMs / 1000))}</Text>
       </View>
-      <Pressable onPress={() => void adjust(30)} className="rounded-xl bg-surface-raised px-3 py-2.5 active:opacity-70">
+      <Pressable onPress={() => void adjust(30)} className="rounded-xl bg-surface-elevated px-3 py-2.5 active:opacity-70">
         <Text className="font-semibold text-ink">+30s</Text>
       </Pressable>
       <Pressable onPress={() => void stop()} className="rounded-xl bg-accent px-3 py-2.5 active:opacity-80">
@@ -327,9 +329,10 @@ function SetEditor({
   };
   const parse = (f: SetField, text: string): number | null | undefined => {
     if (f === 'duration') return parseDuration(text);
-    const n = Number(text.replace(',', '.'));
     if (text.trim() === '') return null;
-    if (!Number.isFinite(n) || n < 0) return undefined;
+    // Assisted bodyweight reads "−KG": accept a typed minus, like the set table does.
+    const n = parseSetNumber(text, f === 'weight' && trackingType === 'assisted_bodyweight');
+    if (n === null) return undefined;
     if (f === 'weight') return units.toKg(n);
     if (f === 'distance') return units.toMeters(n);
     return Math.round(n);
@@ -342,7 +345,7 @@ function SetEditor({
           <StepButton onPress={() => bump(f, -1)} label={`Less ${label(f)}`}>
             <Minus size={26} color={colors.ink} />
           </StepButton>
-          <View className="flex-1 items-center rounded-2xl bg-surface-raised py-2">
+          <View className="flex-1 items-center rounded-2xl bg-surface-elevated py-2">
             <NumberField
               value={display(f)}
               placeholder={f === 'weight' && trackingType === 'weighted_bodyweight' ? 'BW' : '—'}
@@ -376,7 +379,7 @@ function SetEditor({
   );
 }
 
-/** Big number you can tap to type; commits when typing ends. */
+/** Big number you can tap to type; commits on every keystroke, so Done never reads a stale value. */
 function NumberField({
   value,
   placeholder,
@@ -396,7 +399,10 @@ function NumberField({
   return (
     <TextInput
       value={text}
-      onChangeText={setText}
+      onChangeText={(t) => {
+        setText(t);
+        onCommit(t);
+      }}
       onFocus={() => setFocused(true)}
       onEndEditing={() => {
         setFocused(false);
@@ -428,7 +434,7 @@ function NavButton({ disabled, onPress, label, children }: { disabled: boolean; 
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      className={`h-14 w-14 items-center justify-center rounded-2xl bg-surface-raised ${disabled ? 'opacity-30' : 'active:opacity-70'}`}
+      className={`h-14 w-14 items-center justify-center rounded-2xl bg-surface-elevated ${disabled ? 'opacity-30' : 'active:opacity-70'}`}
       accessibilityLabel={label}
     >
       {children}

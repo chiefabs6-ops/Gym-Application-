@@ -59,3 +59,17 @@ describe('rest timer cues', () => {
     expect(nextCue(-500, initialCueState(1_000)).cue).toBe('finish');
   });
 });
+
+describe('settings store: concurrent updates', () => {
+  beforeEach(async () => {
+    await freshApp();
+  });
+
+  it('two quick updates both persist (no lost preferences)', async () => {
+    const s = useSettingsStore.getState();
+    await Promise.all([s.update({ rest_sound: false }), s.update({ default_rest_seconds: 150 }), s.update({ unit: 'imperial' })]);
+    const user = await getLocalUser();
+    expect(user!.unit_system).toBe('imperial');
+    expect(user!.preferences).toMatchObject({ rest_sound: false, default_rest_seconds: 150 });
+  });
+});

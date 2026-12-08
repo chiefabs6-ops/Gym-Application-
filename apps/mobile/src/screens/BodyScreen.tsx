@@ -86,14 +86,14 @@ export default function BodyScreen() {
 
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 48, gap: 14 }}>
-      <View className="gap-3.5 rounded-[20px] bg-surface-raised p-5">
+      <View className="gap-3.5 rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight p-5">
         <View className="flex-row items-baseline justify-between">
           <Text className="text-base font-semibold text-ink">Weight</Text>
           <Text className="text-[13px] text-ink-muted">7-day average</Text>
         </View>
         <View className="gap-0.5">
-          <Text className="text-[32px] font-bold leading-[38px] tabular-nums text-ink">
-            {weight === null ? '–' : units.display(weight, 1)} <Text className="text-base font-normal text-ink-muted">{units.label}</Text>
+          <Text className="font-display text-[32px] leading-[38px] tabular-nums text-ink">
+            {weight === null ? '–' : units.display(weight, 1)} <Text className="text-base font-normal text-ink-muted" style={{ fontFamily: 'sans-serif' }}>{units.label}</Text>
           </Text>
           {change !== null && (
             <Text className="text-sm text-ink-muted">
@@ -128,7 +128,7 @@ export default function BodyScreen() {
       </View>
 
       {nutrition && profile && goal ? (
-        <View className="gap-3.5 rounded-[20px] bg-surface-raised px-5 py-[18px]">
+        <View className="gap-3.5 rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight px-5 py-[18px]">
           <View className="flex-row items-start justify-between gap-3">
             <View className="flex-1 gap-0.5">
               <Text className="text-lg font-semibold text-ink">{goalTitle}</Text>
@@ -176,7 +176,7 @@ export default function BodyScreen() {
             {targets && <Text className="text-[13px] text-ink-muted">Tap one to change it</Text>}
           </View>
           {!targets ? (
-            <View className="rounded-[20px] bg-surface-raised p-4">
+            <View className="rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight p-4">
               <Text className="text-sm text-ink-muted">Log your weight to work out your targets.</Text>
             </View>
           ) : (
@@ -218,7 +218,7 @@ export default function BodyScreen() {
               </Pressable>
             )}
           </View>
-          <View className="rounded-[20px] bg-surface-raised py-1">
+          <View className="rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight py-1">
             {weighIns.slice(0, allWeighIns ? 100 : WEIGH_INS_SHOWN).map((w, i) => {
               const older = weighIns[i + 1];
               const diff = older ? Math.round(toDisplay(w.value - older.value) * 10) / 10 : null;

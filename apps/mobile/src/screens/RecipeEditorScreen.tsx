@@ -11,6 +11,7 @@ import { saveFailed } from '../state/toastStore';
 import { colors } from '../theme';
 import { ConfirmSheet, type ConfirmRequest } from '../components/ConfirmSheet';
 import { IngredientPickerSheet } from '../components/food/IngredientPickerSheet';
+import { GlowBackground } from '../components/GlowBackground';
 
 const n0 = (v: number) => String(Math.round(v));
 
@@ -81,7 +82,8 @@ export default function RecipeEditorScreen() {
   );
 
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top']}>
+    <SafeAreaView className="flex-1" edges={['top']}>
+      <GlowBackground />
       <View className="flex-row items-center gap-3 px-4 pt-3">
         <Pressable onPress={leave} hitSlop={10} accessibilityLabel="Close">
           <X size={24} color={colors.ink} />
@@ -94,7 +96,7 @@ export default function RecipeEditorScreen() {
           <TextInput value={name} onChangeText={setName} maxLength={120} placeholder="e.g. Chilli" placeholderTextColor={colors.faint} className="rounded-xl bg-surface-elevated px-3 py-3 text-base text-ink" />
         </View>
 
-        <View className="rounded-card bg-surface-raised">
+        <View className="rounded-card bg-surface-raised border border-surface-border border-t-surface-highlight">
           <Text className="px-4 pb-2 pt-3 font-semibold text-ink">Ingredients (raw)</Text>
           {ingredients.map((ing, i) => {
             const n = scaleNutrients(ing.per100, ing.grams);
@@ -121,7 +123,7 @@ export default function RecipeEditorScreen() {
         </View>
 
         {ingredients.length > 0 && (
-          <View className="gap-1 rounded-card bg-surface-raised p-4">
+          <View className="gap-1 rounded-card bg-surface-raised border border-surface-border border-t-surface-highlight p-4">
             <Text className="text-xs text-ink-muted">Whole recipe ({n0(rawWeight)} g raw)</Text>
             <Text className="text-lg font-bold tabular-nums text-ink">{n0(totals.kcal)} kcal</Text>
             <Text className="text-sm tabular-nums text-ink-subtle">

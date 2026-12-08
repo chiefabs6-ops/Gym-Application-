@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, LogBox, View } from 'react-native';
 import { Stack, type ErrorBoundaryProps } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as Font from 'expo-font';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { initDatabase } from '../db/migrations';
 import { ensureLocalUser } from '../db/repositories/user';
@@ -44,6 +45,11 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 
 /** Boot order matters: DB → local user → rehydrate stores → sync. */
 async function bootstrap(): Promise<() => void> {
+  // The title font is also embedded in release builds by the expo-font plugin; loading it here covers dev
+  // builds. A failure only means titles fall back to the system font.
+  await Font.loadAsync({
+    BricolageGrotesque_800ExtraBold: require('../../assets/fonts/BricolageGrotesque_800ExtraBold.ttf'),
+  }).catch((e: unknown) => recordCrash(e, 'loadFonts'));
   await initDatabase();
   await ensureLocalUser();
   await useSettingsStore.getState().load();
@@ -102,7 +108,8 @@ export default function RootLayout() {
       <RestTimerCues />
       <IntervalRunCues />
       <StatusBar style="light" />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#121214' } }} />
+      {/* Opaque stack screens: each draws its own GlowBackground, so a pushed screen never shows the one below. */}
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }} />
       <EffortSheet />
       <PlateCalculatorSheet />
       <WorkoutNotificationSync />

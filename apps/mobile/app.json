@@ -67,6 +67,10 @@
           "cameraPermission": "Gym Log uses the camera to scan food barcodes and nutrition labels.",
           "recordAudioAndroid": false
         }
+      ],
+      [
+        "expo-font",
+        { "fonts": ["./assets/fonts/BricolageGrotesque_800ExtraBold.ttf"] }
       ]
     ]
   }

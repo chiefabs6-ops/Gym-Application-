@@ -29,9 +29,9 @@ export default function SettingsScreen() {
   const [editingWarmupRest, setEditingWarmupRest] = useState(false);
 
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top']}>
+    <SafeAreaView className="flex-1" edges={['top']}>
       <KeyboardAwareScrollView bottomOffset={16} contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
-        <Text className="text-3xl font-bold text-ink">Settings</Text>
+        <Text className="font-display text-3xl text-ink">Settings</Text>
 
         <SettingsCard title="Units" icon={<Ruler size={18} color={colors.accent} />}>
           <SegmentedRow

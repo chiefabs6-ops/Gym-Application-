@@ -33,7 +33,7 @@ export function PlanDayPicker({
             onPress={() => onChange(d.id)}
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
-            className={`rounded-full border px-3.5 py-2 ${active ? 'border-accent bg-accent-soft' : 'border-surface-raised bg-surface-raised'}`}
+            className={`rounded-full border px-3.5 py-2 ${active ? 'border-accent bg-accent-soft' : 'border-transparent bg-surface-raised'}`}
           >
             <Text className={`text-sm ${active ? 'font-semibold text-accent' : 'text-ink-muted'}`}>{d.name}</Text>
           </Pressable>

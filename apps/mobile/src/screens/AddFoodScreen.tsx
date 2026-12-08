@@ -42,6 +42,7 @@ import { FoodSearchRow, SectionTitle } from '../components/food/FoodSearchRow';
 import { PortionSheet } from '../components/food/PortionSheet';
 import { QuickAddSheet } from '../components/food/QuickAddSheet';
 import { RecipeLogSheet, type RecipeLogChoice } from '../components/food/RecipeLogSheet';
+import { GlowBackground } from '../components/GlowBackground';
 
 const ONLINE_DELAY_MS = 1000;
 const n0 = (v: number | null) => (v === null ? '–' : String(Math.round(v)));
@@ -176,7 +177,8 @@ export default function AddFoodScreen() {
   const typing = query.trim() !== '';
 
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top']}>
+    <SafeAreaView className="flex-1" edges={['top']}>
+      <GlowBackground />
       <View className="flex-row items-center gap-3 px-4 pt-3">
         <Pressable onPress={() => router.back()} hitSlop={10} accessibilityLabel="Close">
           <X size={24} color={colors.ink} />
@@ -307,7 +309,7 @@ export default function AddFoodScreen() {
 
       {addedNow.length > 0 && (
         <View
-          className="absolute left-3 right-3 flex-row items-center gap-3 rounded-[20px] bg-surface-raised py-2.5 pl-4 pr-2.5"
+          className="absolute left-3 right-3 flex-row items-center gap-3 rounded-[20px] border border-surface-border bg-surface-sheet py-2.5 pl-4 pr-2.5"
           style={{ bottom: insets.bottom + 16, shadowColor: '#000', shadowOpacity: 0.55, shadowRadius: 12, shadowOffset: { width: 0, height: 8 }, elevation: 10 }}
         >
           <View className="flex-1">

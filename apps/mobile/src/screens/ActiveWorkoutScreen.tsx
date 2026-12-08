@@ -52,13 +52,13 @@ import { dayAndDate, shortDay, whenText } from '../components/dates';
 import { useIntervalRunStore } from '../state/intervalRunStore';
 import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
 import { useSettingsStore } from '../state/settingsStore';
-import { cardShadow, colors } from '../theme';
+import { colors } from '../theme';
 import { RoutineEditor } from './RoutineBuilderScreen';
 
 export default function ActiveWorkoutScreen() {
   const sessionId = useActiveWorkoutStore((s) => s.sessionId);
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top']}>
+    <SafeAreaView className="flex-1" edges={['top']}>
       {sessionId ? <WorkoutInProgress sessionId={sessionId} /> : <StartWorkout />}
     </SafeAreaView>
   );
@@ -111,7 +111,7 @@ function StartWorkout() {
   return (
     <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 20, gap: 12 }}>
       <View className="flex-row items-baseline justify-between px-1 pb-1">
-        <Text className="text-2xl font-bold text-ink">Workout</Text>
+        <Text className="font-display text-2xl text-ink">Workout</Text>
         <Text className="text-sm text-ink-muted">
           {new Date().toLocaleDateString(undefined, {
             weekday: 'short',
@@ -166,11 +166,11 @@ function StartWorkout() {
         </Pressable>
       </View>
       {templates.length === 0 ? (
-        <View className="rounded-[20px] bg-surface-raised p-4">
+        <View className="rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight p-4">
           <Text className="text-sm text-ink-muted">Build a routine in the Routines tab.</Text>
         </View>
       ) : (
-        <View className="rounded-[20px] bg-surface-raised py-1">
+        <View className="rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight py-1">
           {templates.map((item, i) => (
             <Pressable
               key={item.id}
@@ -261,7 +261,7 @@ function NextDayCard({
   });
 
   return (
-    <View className="gap-[18px] rounded-[20px] bg-surface-raised p-5">
+    <View className="gap-[18px] rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight p-5">
       {wide ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
           {cells}
@@ -273,7 +273,7 @@ function NextDayCard({
       )}
 
       <View className="gap-1">
-        <Text className="text-[32px] font-bold leading-9 text-ink">{title}</Text>
+        <Text className="font-display text-[32px] leading-10 text-ink">{title}</Text>
         <Text className="text-sm text-ink-muted">
           {last ? `Last ${next.name} was ${whenText(last)}.` : `First ${next.name} in your log.`}
         </Text>
@@ -359,7 +359,7 @@ function DayRoutineSheet({
         <Pressable
           key={r.id}
           onPress={() => onStart(r.id)}
-          className="flex-row items-center justify-between rounded-card border border-surface-border bg-surface-raised p-4 active:opacity-80"
+          className="flex-row items-center justify-between rounded-card border border-surface-border bg-surface-elevated p-4 active:opacity-80"
         >
           <View>
             <Text className="text-base font-semibold text-ink">{r.title}</Text>
@@ -468,10 +468,38 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
             s.is_completed, s.notes, s.rpe, e.tracking_type
      FROM sets s JOIN session_exercises se ON se.id = s.session_exercise_id
      JOIN exercise_definitions e ON e.id = se.exercise_id
-     WHERE se.session_id = ? AND s.deleted_at IS NULL ORDER BY s.order_index`,
+     WHERE se.session_id = ? AND s.deleted_at IS NULL AND se.deleted_at IS NULL ORDER BY s.order_index`,
     [sessionId],
-    ['sets', 'exercise_definitions'],
+    ['sets', 'session_exercises', 'exercise_definitions'],
   );
+
+  // PR badges were judged when the set was ticked: judge them again when a badged set changes
+  // (new numbers or type, deleted, or its exercise replaced) so a badge never outlives its set. Ticking is
+  // left out: the badge can land before the live query sees the tick, and unticking drops the badge itself.
+  const prSignature = useMemo(() => {
+    const exerciseOf = new Map(exercises.map((e) => [e.id, e.exercise_id]));
+    const bySet = new Map(sets.map((x) => [x.id, x]));
+    const out = new Map<string, string>();
+    for (const id of Object.keys(prHits)) {
+      const s = bySet.get(id);
+      out.set(
+        id,
+        s
+          ? [s.weight_kg, s.reps, s.duration_s, s.distance_m, s.set_type, exerciseOf.get(s.session_exercise_id)].join(':')
+          : 'gone',
+      );
+    }
+    return out;
+  }, [prHits, sets, exercises]);
+  const recheckPrHits = useActiveWorkoutStore((s) => s.recheckPrHits);
+  const lastPrSignature = useRef(prSignature);
+  useEffect(() => {
+    const before = lastPrSignature.current;
+    lastPrSignature.current = prSignature;
+    // Only a set that already had a badge; a newly badged set was judged just now.
+    const changed = [...prSignature].some(([id, sig]) => before.has(id) && before.get(id) !== sig);
+    if (changed) void recheckPrHits();
+  }, [prSignature, recheckPrHits]);
 
   const setsByExercise = useMemo(() => {
     const map = new Map<string, SetViewRow[]>();
@@ -621,7 +649,7 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
           <ListOrdered size={20} color={colors.ink} />
         </Pressable>
         <View className="flex-1">
-          <Text className="text-xl font-bold tabular-nums text-ink">{elapsed}</Text>
+          <Text className="font-display text-xl tabular-nums text-ink">{elapsed}</Text>
           <Text className="text-xs text-ink-subtle" numberOfLines={1}>
             {current ? current.name : 'Empty workout'}
           </Text>
@@ -742,7 +770,12 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
           setOverviewOpen(false);
           setSelectorOpen(true);
         }}
-        onRemove={(id) => void removeSessionExercise(id)}
+        onRemove={(id) => {
+          const removed = exercises.findIndex((e) => e.id === id);
+          void removeSessionExercise(id);
+          // Keep the pager on the exercise that was on screen when one before it goes.
+          if (removed >= 0 && removed < index) goTo(index - 1, false);
+        }}
         groups={groups}
         onToggleLink={toggleLink}
         onReorder={(from, to) => {
@@ -813,7 +846,7 @@ function NavPrimary({ label, icon, onPress }: { label: string; icon: React.React
 function EmptyWorkout({ onAdd }: { onAdd: () => void }) {
   return (
     <View className="flex-1 justify-center p-6">
-      <View className="items-center gap-3 rounded-card border border-surface-border bg-surface-raised p-8" style={cardShadow}>
+      <View className="items-center gap-3 rounded-card border border-surface-border bg-surface-raised border-t-surface-highlight p-8">
         <View className="h-14 w-14 items-center justify-center rounded-full bg-accent-soft">
           <Dumbbell size={26} color={colors.accent} />
         </View>

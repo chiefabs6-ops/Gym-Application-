@@ -14,7 +14,7 @@ export function SegmentedControl<T extends string>({
   className?: string;
 }) {
   return (
-    <View className={`flex-row rounded-full bg-surface-raised p-1 ${className}`}>
+    <View className={`flex-row rounded-full bg-surface-elevated p-1 ${className}`}>
       {options.map((o) => {
         const active = o.value === value;
         return (

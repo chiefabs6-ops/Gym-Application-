@@ -12,6 +12,7 @@ import { colors } from '../theme';
 import { BottomSheet } from '../components/BottomSheet';
 import { ConfirmSheet, type ConfirmRequest } from '../components/ConfirmSheet';
 import { SegmentedControl } from '../components/SegmentedControl';
+import { GlowBackground } from '../components/GlowBackground';
 
 type Tab = 'foods' | 'meals' | 'recipes';
 const n0 = (v: number | null) => (v === null ? '–' : String(Math.round(v)));
@@ -42,7 +43,8 @@ export default function MyFoodsScreen() {
     setConfirm({ title, message: 'Days you already logged keep their entries.', confirmLabel: 'Delete', tone: 'destructive', onConfirm });
 
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top']}>
+    <SafeAreaView className="flex-1" edges={['top']}>
+      <GlowBackground />
       <View className="flex-row items-center gap-3 px-4 pt-3">
         <Pressable onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back">
           <ChevronLeft size={24} color={colors.ink} />

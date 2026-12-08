@@ -30,7 +30,8 @@ import { SESSION_PR_SQL, sessionPRs, type SessionSetBests } from '../services/pr
 import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
 import { useSettingsStore, useUnits } from '../state/settingsStore';
 import { saveFailed } from '../state/toastStore';
-import { cardShadow, colors } from '../theme';
+import { colors } from '../theme';
+import { GlowBackground } from '../components/GlowBackground';
 
 interface SessionView extends WorkoutDetails {
   id: string;
@@ -128,7 +129,8 @@ export default function WorkoutDetailScreen() {
 
   if (loading || gone || !session || session.end_time === null) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center gap-4 bg-surface">
+      <SafeAreaView className="flex-1 items-center justify-center gap-4">
+        <GlowBackground />
         {loading ? (
           <ActivityIndicator color={colors.accent} />
         ) : (
@@ -152,7 +154,8 @@ export default function WorkoutDetailScreen() {
   const finishedSession: WorkoutDetails = { ...session, end_time: session.end_time };
 
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top', 'bottom']}>
+    <SafeAreaView className="flex-1" edges={['top', 'bottom']}>
+      <GlowBackground />
       {/* Header */}
       <View className="flex-row items-center gap-3 border-b border-surface-border px-4 py-3">
         <Pressable
@@ -199,7 +202,7 @@ export default function WorkoutDetailScreen() {
         keyboardDismissMode="on-drag"
       >
         {/* Summary */}
-        <View className="rounded-card border border-surface-border bg-surface-raised p-4" style={cardShadow}>
+        <View className="rounded-card border border-surface-border bg-surface-raised border-t-surface-highlight p-4">
           <View className="flex-row gap-2">
             <Stat icon={<Clock size={14} color={colors.muted} />} label="Duration" value={formatDuration(session.end_time - session.start_time)} />
             <Stat icon={<Weight size={14} color={colors.muted} />} label="Volume" value={units.display(volume, 0) || '0'} unit={units.label} />
@@ -361,7 +364,7 @@ function ExerciseCard({ exercise, supersetLabel, sets, prs, editing, onToggleCom
   let working = 0;
 
   return (
-    <View className={`rounded-card border bg-surface-raised p-4 ${supersetLabel ? 'border-superset/40' : 'border-surface-border'}`}>
+    <View className={`rounded-card border bg-surface-raised border-t-surface-highlight p-4 ${supersetLabel ? 'border-superset/40' : 'border-surface-border'}`}>
       <View className="mb-3 flex-row items-start gap-3">
         <View className="flex-1">
           <Text className="text-lg font-bold text-ink">

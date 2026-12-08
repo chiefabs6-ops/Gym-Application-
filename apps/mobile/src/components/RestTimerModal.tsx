@@ -24,6 +24,10 @@ export function RestTimerBanner({ next = null }: { /** What follows the rest, e.
   const updateSettings = useSettingsStore((s) => s.update);
   const toggleSound = () => void updateSettings({ rest_sound: !soundEnabled });
   const [expanded, setExpanded] = useState(false);
+  // A rest that ends or is stopped elsewhere closes the big view, so the next rest starts collapsed.
+  useEffect(() => {
+    if (!isActive) setExpanded(false);
+  }, [isActive]);
 
   // The banner is the timer: a green fill that drains right to left. It is driven by one native animation from
   // the wall clock (endsAt), restarted whenever the deadline changes (+30s, pause, resume), so it never drifts.
@@ -46,13 +50,13 @@ export function RestTimerBanner({ next = null }: { /** What follows the rest, e.
     setExpanded(false);
   };
   // The last 10 seconds turn the remaining fill brighter: get ready.
-  const fill = remainingMs <= 10_000 ? '#0F9F6E' : '#0E6B4F';
+  const fill = remainingMs <= 10_000 ? 'rgba(16,185,129,0.55)' : 'rgba(16,185,129,0.35)';
 
   return (
     <>
       <Pressable
         onPress={() => setExpanded(true)}
-        className="mx-4 mb-2 h-[76px] overflow-hidden rounded-[20px] bg-surface-raised"
+        className="mx-4 mb-2 h-[76px] overflow-hidden rounded-[20px] border border-accent/40 bg-surface-raised"
         accessibilityLabel={`Rest ${fmt(remainingMs)} left. Tap for the full timer`}
       >
         <Animated.View
@@ -60,7 +64,7 @@ export function RestTimerBanner({ next = null }: { /** What follows the rest, e.
         />
         <View className="h-full flex-row items-center gap-2.5 pl-[18px] pr-3">
           <View className="flex-1">
-            <Text className="text-[28px] font-bold leading-8 tabular-nums text-ink">{fmt(remainingMs)}</Text>
+            <Text className="font-display text-[28px] leading-8 tabular-nums text-ink">{fmt(remainingMs)}</Text>
             <View className="flex-row items-center gap-1">
               <Text className="text-[13px] text-zinc-200" numberOfLines={1}>
                 {isPaused ? 'Rest paused' : next ? `Rest, then ${next}` : 'Rest'}

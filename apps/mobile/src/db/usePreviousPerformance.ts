@@ -1,4 +1,4 @@
-import type { PreviousSource } from '@gym/shared';
+import type { PreviousSource, SetType } from '@gym/shared';
 import { useLiveQuery } from './useLiveQuery';
 
 export interface PreviousSet {
@@ -6,11 +6,12 @@ export interface PreviousSet {
   reps: number | null;
   duration_s: number | null;
   distance_m: number | null;
+  set_type: SetType;
 }
 
 /**
  * Completed sets from the most recent *finished* session that included this exercise,
- * in set order. Index i is shown next to set i of the current session (Hevy/Strong style).
+ * in set order. Pair them with the current sets through `matchPrevious` (warm-ups with warm-ups).
  * With source 'same_routine' only sessions started from the same routine count; workouts without a
  * routine fall back to the last session.
  */
@@ -30,7 +31,7 @@ export function usePreviousPerformance(
          AND (? IS NULL OR ws.template_id = ?)
        ORDER BY ws.start_time DESC LIMIT 1
      )
-     SELECT weight_kg, reps, duration_s, distance_m FROM sets
+     SELECT weight_kg, reps, duration_s, distance_m, set_type FROM sets
      WHERE session_exercise_id IN (SELECT id FROM last) AND deleted_at IS NULL AND is_completed = 1
      ORDER BY order_index`,
     [exerciseId, currentSessionId, templateFilter, templateFilter],

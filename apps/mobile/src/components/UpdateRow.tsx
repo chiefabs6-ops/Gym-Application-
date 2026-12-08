@@ -68,7 +68,7 @@ export function UpdateRow() {
             disabled={busy}
             className={`flex-row items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 ${busy ? 'opacity-60' : 'active:opacity-70'}`}
           >
-            {state.kind === 'downloading' ? <ActivityIndicator size="small" color={colors.surface} /> : <Download size={14} color={colors.surface} />}
+            {state.kind === 'downloading' ? <ActivityIndicator size="small" color={colors.bg} /> : <Download size={14} color={colors.bg} />}
             <Text className="text-xs font-bold text-surface">Update to {update.version}</Text>
           </Pressable>
         ) : (

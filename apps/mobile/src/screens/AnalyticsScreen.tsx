@@ -69,15 +69,15 @@ export function StatsView() {
 
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32, gap: 14 }}>
-      <View className="gap-4 rounded-[20px] bg-surface-raised p-5">
+      <View className="gap-4 rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight p-5">
         <View className="flex-row items-baseline justify-between">
           <Text className="text-base font-semibold text-ink">Training volume</Text>
           <Text className="text-[13px] text-ink-muted">Last {WEEKS} weeks</Text>
         </View>
         <View className="gap-0.5">
-          <Text className="text-[32px] font-bold leading-[38px] tabular-nums text-ink">
+          <Text className="font-display text-[32px] leading-[38px] tabular-nums text-ink">
             {Number(units.display(lastWeek.volume_kg, 0) || 0).toLocaleString()}{' '}
-            <Text className="text-base font-normal text-ink-muted">{units.label}</Text>
+            <Text className="text-base font-normal text-ink-muted" style={{ fontFamily: 'sans-serif' }}>{units.label}</Text>
           </Text>
           <Text className="text-sm text-ink-muted">
             Last week{change !== null ? '. ' : '.'}
@@ -141,7 +141,7 @@ export function StatsView() {
       </View>
 
       <View>
-        <View className="flex-row rounded-[20px] bg-surface-raised py-3.5">
+        <View className="flex-row rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight py-3.5">
           <Figure label="Workouts" value={String(recent.length)} />
           <Figure label="PRs" value={prCount === null ? '–' : String(prCount)} divided />
           <Figure label="Avg session" value={avgMinutes === null ? '–' : String(avgMinutes)} unit=" min" divided />
@@ -161,11 +161,11 @@ export function StatsView() {
           )}
         </View>
         {lifts.length === 0 ? (
-          <View className="rounded-[20px] bg-surface-raised p-4">
+          <View className="rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight p-4">
             <Text className="text-sm text-ink-muted">Log weight × reps sets to see your strength here.</Text>
           </View>
         ) : (
-          <View className="rounded-[20px] bg-surface-raised py-1">
+          <View className="rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight py-1">
             {(allLifts ? lifts : lifts.slice(0, LIFTS_SHOWN)).map((l, i) => (
               <LiftRow key={l.exercise_id} lift={l} first={i === 0} />
             ))}

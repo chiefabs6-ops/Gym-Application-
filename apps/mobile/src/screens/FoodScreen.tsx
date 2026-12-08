@@ -131,9 +131,9 @@ export default function FoodScreen() {
     });
 
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top']}>
+    <SafeAreaView className="flex-1" edges={['top']}>
       <View className="flex-row items-center justify-between px-4 pt-4">
-        <Text className="text-2xl font-bold text-ink">Food</Text>
+        <Text className="font-display text-2xl text-ink">Food</Text>
         <Pressable onPress={() => router.push('/food/my-foods')} className="flex-row items-center gap-1.5 rounded-lg border border-surface-border px-3 py-1.5 active:opacity-70">
           <BookOpen size={16} color={colors.ink} />
           <Text className="text-sm font-semibold text-ink">My foods</Text>
@@ -161,7 +161,7 @@ export default function FoodScreen() {
           onChange={setMeal}
         />
 
-        <View className="rounded-card bg-surface-raised">
+        <View className="rounded-card bg-surface-raised border border-surface-border border-t-surface-highlight">
           <View className="flex-row items-center gap-2 pb-2 pl-4 pr-3 pt-2.5">
             <Text className="flex-1 font-semibold text-ink" numberOfLines={1}>
               {MEAL_LABELS[meal]}

@@ -28,8 +28,8 @@ export default function HistoryScreen() {
     if (params.view === 'body' || params.view === 'stats' || params.view === 'workouts') setView(params.view);
   }, [params.view, params.at]);
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top']}>
-      <Text className="px-5 pt-5 text-2xl font-bold text-ink">History</Text>
+    <SafeAreaView className="flex-1" edges={['top']}>
+      <Text className="px-5 pt-5 font-display text-2xl text-ink">History</Text>
       <SegmentedControl value={view} options={VIEWS} onChange={setView} className="mx-4 my-3" />
       {view === 'workouts' && <WorkoutsList />}
       {view === 'stats' && <StatsView />}

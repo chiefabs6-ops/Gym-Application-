@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AppState, Vibration } from 'react-native';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { cancelScheduled, scheduleRestDone } from '../services/notifications';
+import { cancelScheduled, dismissRestAlerts, scheduleRestDone } from '../services/notifications';
 import { ensureSoundsLoaded, playCountdownTick, playRestFinished, primeAudioOutput } from '../services/sounds';
 import { getSettings } from './settingsStore';
 import { initialCueState, nextCue } from '../services/restCues';
@@ -35,6 +35,7 @@ export const useRestTimerStore = create<RestTimerState>()(
     (set, get) => {
       const arm = async (remainingMs: number, totalMs: number) => {
         await cancelScheduled(get().notificationId);
+        await dismissRestAlerts(); // a new rest: clear the previous "Rest complete" from the shade
         const endsAt = Date.now() + remainingMs;
         set({ endsAt, totalMs, pausedRemainingMs: null, notificationId: null });
         const { rest_sound, rest_vibration } = getSettings();
@@ -77,6 +78,7 @@ export const useRestTimerStore = create<RestTimerState>()(
 
         stop: async () => {
           await cancelScheduled(get().notificationId);
+          await dismissRestAlerts();
           set({ endsAt: null, pausedRemainingMs: null, notificationId: null, totalMs: 0 });
         },
       };

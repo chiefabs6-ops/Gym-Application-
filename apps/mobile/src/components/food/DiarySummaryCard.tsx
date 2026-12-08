@@ -17,7 +17,7 @@ export function DiarySummaryCard({
 }) {
   if (!targets) {
     return (
-      <View className="gap-3 rounded-card bg-surface-raised p-4">
+      <View className="gap-3 rounded-card bg-surface-raised border border-surface-border border-t-surface-highlight p-4">
         <View className="flex-row items-end justify-between">
           <Text className="text-sm text-ink-muted">Eaten</Text>
           <Text className="text-2xl font-bold tabular-nums text-ink">{n0(totals.kcal)} kcal</Text>
@@ -37,7 +37,7 @@ export function DiarySummaryCard({
   }
   const left = targets.kcal - totals.kcal;
   return (
-    <View className="gap-3 rounded-card bg-surface-raised p-4">
+    <View className="gap-3 rounded-card bg-surface-raised border border-surface-border border-t-surface-highlight p-4">
       <Text className="text-xs text-ink-muted">Calories remaining</Text>
       {/* Goal − Food = Left, centred, with what's left as the big figure. */}
       <View className="flex-row items-end justify-center gap-3.5">
@@ -59,7 +59,7 @@ export function DiarySummaryCard({
 function Figure({ value, label, big = false, className = 'text-ink' }: { value: string; label: string; big?: boolean; className?: string }) {
   return (
     <View className="items-center">
-      <Text className={`font-bold tabular-nums ${big ? 'text-[34px] leading-[38px]' : 'text-xl'} ${className}`}>{value}</Text>
+      <Text className={`tabular-nums ${big ? 'font-display text-[34px] leading-[40px]' : 'text-xl font-bold'} ${className}`}>{value}</Text>
       <Text className="text-[11px] text-ink-muted">{label}</Text>
     </View>
   );

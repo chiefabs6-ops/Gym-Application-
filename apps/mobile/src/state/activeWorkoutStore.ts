@@ -6,7 +6,7 @@ import { getRecord } from '../db/mutate';
 import * as workouts from '../db/repositories/workouts';
 import { getSavePrompt, type SavePrompt } from '../db/repositories/plan';
 import { runAutoBackup } from '../services/backup';
-import { evaluateCompletedSet } from '../services/prEngine';
+import { evaluateCompletedSet, getSessionPRs } from '../services/prEngine';
 import { useIntervalRunStore } from './intervalRunStore';
 import { useRestTimerStore } from './restTimerStore';
 import { getSettings, useSettingsStore } from './settingsStore';
@@ -55,6 +55,8 @@ interface ActiveWorkoutState {
    * normal exercise → rest timer. Used by the workout screen, the lock-screen mode and the notification button.
    */
   completeSet: (setId: string, restSeconds?: number | null) => Promise<void>;
+  /** Re-judges every PR badge after its set was edited, retyped, unticked, deleted or its exercise replaced. */
+  recheckPrHits: () => Promise<void>;
   /** Lock-screen "Complete set": logs the next unticked set (from the exercise on screen). */
   completeNextSet: () => Promise<boolean>;
   finish: (fields?: { notes?: string | null; rpe?: number | null }) => Promise<void>;
@@ -138,7 +140,25 @@ export const useActiveWorkoutStore = create<ActiveWorkoutState>()(
           sessionRest: restSeconds ?? null,
           isWarmup: info?.set_type === 'warmup',
         });
-        await useRestTimerStore.getState().start(seconds);
+        // A rest of 0 means "no rest" (e.g. supersets or a routine set to 0 s).
+        if (seconds > 0) await useRestTimerStore.getState().start(seconds);
+      },
+
+      recheckPrHits: async () => {
+        const { sessionId, prHits } = get();
+        const ids = Object.keys(prHits);
+        if (!sessionId || ids.length === 0) return;
+        // Same rule as History: a set is judged only against sets done before it, so fixing a later set
+        // never takes an earned badge off an earlier one. Only already-badged sets are re-judged.
+        const fresh = await getSessionPRs(sessionId);
+        if (get().sessionId !== sessionId) return;
+        // Merge into the latest state: a set ticked while this ran keeps its new badge.
+        const next = { ...get().prHits };
+        for (const id of ids) {
+          if (fresh[id]) next[id] = fresh[id]!;
+          else delete next[id];
+        }
+        set({ prHits: next });
       },
 
       completeSet: async (setId, restSeconds) => {

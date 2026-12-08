@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { Check, ChevronDown, ChevronUp, Disc3, Flame, NotebookPen, PersonStanding, Plus, Repeat, Timer } from 'lucide-react-native';
@@ -19,9 +19,10 @@ import { usePlateProfiles, usePlateSheet } from './PlateCalculatorSheet';
 import { ConfirmSheet, type ConfirmRequest } from './ConfirmSheet';
 import { DurationInputSheet } from './DurationInputSheet';
 import { usePreviousPerformance } from '../db/usePreviousPerformance';
+import { matchPrevious } from '../db/matchPrevious';
 import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
 import { useSettingsStore, useUnits } from '../state/settingsStore';
-import { cardShadow, colors } from '../theme';
+import { colors } from '../theme';
 import { FormGuideSheet } from './FormGuideSheet';
 import { SetRow, SetTableHeader, type SetViewRow } from './SetRow';
 import { SupersetStrip, type SupersetMember } from './SupersetStrip';
@@ -80,9 +81,31 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
 }: Props) {
   const previousSource = useSettingsStore((s) => s.previous_source);
   const units = useUnits();
-  const previous = usePreviousPerformance(exercise.exercise_id, sessionId, previousSource, templateId);
+  const lastTime = usePreviousPerformance(exercise.exercise_id, sessionId, previousSource, templateId);
+  /** previous[i] is last time's set matching sets[i] (warm-ups with warm-ups, others by number). */
+  const previous = useMemo(() => matchPrevious(sets, lastTime), [sets, lastTime]);
   const [notesOpen, setNotesOpen] = useState(!!exercise.notes);
   const [notes, setNotes] = useState(exercise.notes ?? '');
+  // Save typed notes shortly after typing stops, on blur, and when the card unmounts (finishing the workout or
+  // leaving the screen doesn't always blur the input on Android), like SetRow does for set values.
+  const notesLatest = useRef({ notes, saved: exercise.notes, id: exercise.id });
+  notesLatest.current = { notes, saved: notesLatest.current.saved, id: exercise.id };
+  const notesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const commitNotes = () => {
+    if (notesTimer.current) clearTimeout(notesTimer.current);
+    notesTimer.current = null;
+    const { notes: text, saved, id } = notesLatest.current;
+    if ((text.trim() || null) === saved) return;
+    notesLatest.current.saved = text.trim() || null; // avoid saving the same text twice
+    void updateSessionExerciseNotes(id, text);
+  };
+  useEffect(() => {
+    // Our own autosave echoes back as exactly what we saved: ignore it, so typing isn't overwritten.
+    if (exercise.notes === notesLatest.current.saved) return;
+    notesLatest.current.saved = exercise.notes;
+    setNotes(exercise.notes ?? '');
+  }, [exercise.notes]);
+  useEffect(() => commitNotes, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [guideOpen, setGuideOpen] = useState(false);
   const [restOpen, setRestOpen] = useState(false);
   const [notice, setNotice] = useState<ConfirmRequest | null>(null);
@@ -123,7 +146,6 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
   const restNow = resolveRestSeconds(settings, { exerciseId: exercise.exercise_id, sessionRest: exercise.rest_seconds, isWarmup: false });
   const sessionAutoNext = useActiveWorkoutStore((s) => s.autoNext[exercise.id]);
   const autoNext = resolveAutoNext(settings, { exerciseId: exercise.exercise_id, sessionOverride: sessionAutoNext, routineValue: routineAutoNext });
-  useEffect(() => setNotes(exercise.notes ?? ''), [exercise.notes]);
 
   const done = sets.filter((s) => s.is_completed === 1).length;
   // Quick actions: 4 → a 2 × 2 grid (labels like "Auto-next on" need the room), otherwise rows of 3.
@@ -151,14 +173,14 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
-        <View className="rounded-card border border-surface-border bg-surface-raised p-4" style={cardShadow}>
+        <View className="rounded-card border border-surface-border bg-surface-raised border-t-surface-highlight p-4">
           {supersetMembers.length > 1 && onJump && (
             <SupersetStrip members={supersetMembers} currentIndex={index} onJump={onJump} />
           )}
           {/* Header */}
           <View className="mb-4 flex-row items-start justify-between gap-3">
             <View className="flex-1">
-              <Text className="text-2xl font-bold text-ink">
+              <Text className="font-display text-2xl text-ink">
                 {supersetLabel && <Text className="text-superset">{supersetLabel} </Text>}
                 {exercise.name}
               </Text>
@@ -180,10 +202,12 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
           {notesOpen && (
             <TextInput
               value={notes}
-              onChangeText={setNotes}
-              onEndEditing={() => {
-                if ((notes.trim() || null) !== exercise.notes) void updateSessionExerciseNotes(exercise.id, notes);
+              onChangeText={(t) => {
+                setNotes(t);
+                if (notesTimer.current) clearTimeout(notesTimer.current);
+                notesTimer.current = setTimeout(commitNotes, 800);
               }}
+              onEndEditing={commitNotes}
               placeholder="Notes for this exercise (seat height, grip, cues…)"
               placeholderTextColor={colors.faint}
               multiline

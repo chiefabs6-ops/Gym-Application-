@@ -23,6 +23,7 @@ import { useIntervalRun, useIntervalRunStore } from '../state/intervalRunStore';
 import { useStopwatchStore } from '../state/stopwatchStore';
 import { colors } from '../theme';
 import { PRBadge } from './PRBadge';
+import { parseSetNumber } from './setNumber';
 
 export interface SetViewRow {
   id: string;
@@ -61,11 +62,6 @@ export const SET_TYPE_STYLE: Record<SetType, { label: string; text: string; bg: 
   working: { label: '', text: 'text-ink', bg: 'bg-surface-elevated' },
   drop: { label: 'D', text: 'text-settype-drop', bg: 'bg-settype-drop/15' },
   failure: { label: 'F', text: 'text-settype-failure', bg: 'bg-settype-failure/15' },
-};
-
-const parseNum = (s: string) => {
-  const n = Number(s.replace(',', '.'));
-  return s.trim() === '' || !Number.isFinite(n) || n < 0 ? null : n;
 };
 
 /** Column widths shared with the table header (see SetTableHeader). */
@@ -137,7 +133,8 @@ export const SetRow = memo(function SetRow({
   /** Typed text → DB value (undefined = invalid / can't parse). */
   const valueOf = (field: SetField, text: string): number | null | undefined => {
     if (field === 'duration') return parseDuration(text);
-    const n = parseNum(text);
+    // Assisted bodyweight's weight column reads "−KG": accept a typed minus and store the absolute value.
+    const n = parseSetNumber(text, field === 'weight' && trackingType === 'assisted_bodyweight');
     if (n === null) return text.trim() === '' ? null : undefined;
     if (field === 'weight') return units.toKg(n);
     if (field === 'distance') return units.toMeters(n);

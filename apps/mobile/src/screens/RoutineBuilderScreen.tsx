@@ -92,7 +92,7 @@ type EditorTarget = null | 'new' | string;
 export default function RoutineBuilderScreen() {
   const [editing, setEditing] = useState<EditorTarget>(null);
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top']}>
+    <SafeAreaView className="flex-1" edges={['top']}>
       {editing ? (
         <RoutineEditor
           key={editing}
@@ -179,7 +179,7 @@ function RoutineList({ onNew, onEdit }: { onNew: () => void; onEdit: (id: string
     <View className="flex-1 px-4 pt-5">
       <View className="mb-2 flex-row items-center justify-between px-1">
         <View className="gap-0.5">
-          <Text className="text-2xl font-bold text-ink">Routines</Text>
+          <Text className="font-display text-2xl text-ink">Routines</Text>
           {data.length > 0 && (
             <Text className="text-sm text-ink-muted">
               {data.length} routine{data.length === 1 ? '' : 's'}
@@ -198,7 +198,7 @@ function RoutineList({ onNew, onEdit }: { onNew: () => void; onEdit: (id: string
         stickySectionHeadersEnabled={false}
         contentContainerStyle={{ paddingBottom: 24 }}
         ListEmptyComponent={
-          <View className="mt-4 rounded-[20px] bg-surface-raised p-4">
+          <View className="mt-4 rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight p-4">
             <Text className="text-sm text-ink-muted">No routines yet. Tap New to build one.</Text>
           </View>
         }
@@ -593,7 +593,7 @@ export function RoutineEditor({
         {items.map((item, index) => (
           <Animated.View key={`${item.exercise_id}-${index}`} onLayout={reorder.measure(index)} style={reorder.rowStyle(index)}>
             <View
-              className={`gap-3 rounded-[20px] bg-surface-raised py-3 pl-2 pr-3.5 ${labels[index] ? 'border border-superset/40' : ''}`}
+              className={`gap-3 rounded-[20px] py-3 pl-2 pr-3.5 ${reorder.drag?.from === index ? 'bg-surface-sheet' : 'bg-surface-raised'} ${labels[index] ? 'border border-superset/40' : ''}`}
               style={
                 reorder.drag?.from === index
                   ? { shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 12, shadowOffset: { width: 0, height: 8 }, elevation: 10 }
@@ -888,7 +888,7 @@ function Chip({ label, active, onPress }: { label: string; active: boolean; onPr
   return (
     <Pressable
       onPress={onPress}
-      className={`rounded-full border px-3.5 py-2 ${active ? 'border-accent bg-accent-soft' : 'border-surface-raised bg-surface-raised'}`}
+      className={`rounded-full border px-3.5 py-2 ${active ? 'border-accent bg-accent-soft' : 'border-transparent bg-surface-raised'}`}
     >
       <Text className={`text-sm ${active ? 'font-semibold text-accent' : 'text-ink-muted'}`}>{label}</Text>
     </Pressable>

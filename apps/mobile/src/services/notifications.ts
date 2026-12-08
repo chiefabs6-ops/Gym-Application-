@@ -10,6 +10,7 @@ import * as Notifications from 'expo-notifications';
 const LEGACY_CHANNELS = ['rest-timer'];
 const REST_SOUND = 'rest_finish.wav';
 const INTERVAL_KIND = 'interval-alert';
+const REST_KIND = 'rest-alert';
 
 /**
  * Android fixes sound/vibration per channel, so there's one channel per Settings combination
@@ -78,7 +79,7 @@ export async function scheduleRestDone(seconds: number, style: RestAlertStyle): 
   if (seconds <= 0) return null;
   try {
     return await Notifications.scheduleNotificationAsync({
-      content: { title: 'Rest complete', body: 'Time for your next set 💪', sound: style.sound ? REST_SOUND : false },
+      content: { title: 'Rest complete', body: 'Time for your next set 💪', sound: style.sound ? REST_SOUND : false, data: { kind: REST_KIND } },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
         seconds: Math.max(1, Math.round(seconds)),
@@ -113,6 +114,20 @@ export async function dismissIntervalAlerts(): Promise<void> {
     await Promise.all(
       shown
         .filter((n) => n.request.content.data?.kind === INTERVAL_KIND)
+        .map((n) => Notifications.dismissNotificationAsync(n.request.identifier)),
+    );
+  } catch {
+    // Nothing to tidy up.
+  }
+}
+
+/** Removes "Rest complete" alerts still showing in the notification shade (shown when the rest ended). */
+export async function dismissRestAlerts(): Promise<void> {
+  try {
+    const shown = await Notifications.getPresentedNotificationsAsync();
+    await Promise.all(
+      shown
+        .filter((n) => n.request.content.data?.kind === REST_KIND)
         .map((n) => Notifications.dismissNotificationAsync(n.request.identifier)),
     );
   } catch {

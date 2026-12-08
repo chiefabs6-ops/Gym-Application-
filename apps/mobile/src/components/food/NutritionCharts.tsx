@@ -60,7 +60,7 @@ export function NutritionSummary() {
         </Pressable>
       </View>
 
-      <View className="flex-row items-center gap-5 rounded-[20px] bg-surface-raised px-5 py-4">
+      <View className="flex-row items-center gap-5 rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight px-5 py-4">
         <View className="flex-1 gap-1">
           {avg === null ? (
             <Text className="text-sm text-ink-muted">Log food to see how your week is going.</Text>
@@ -110,7 +110,7 @@ export function NutritionSummary() {
       </View>
 
       {showWeight && (
-        <View className="gap-2 rounded-[20px] bg-surface-raised p-4">
+        <View className="gap-2 rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight p-4">
           <View>
             <Text className="font-semibold text-ink">Weight vs calories</Text>
             <Text className="text-xs text-ink-muted">Last 8 weeks: weight as the line, average calories a day as bars</Text>

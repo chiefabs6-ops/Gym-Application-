@@ -74,7 +74,7 @@ export function BackupSection() {
   const stale = !status?.lastBackupAt || Date.now() - status.lastBackupAt > 14 * DAY;
 
   return (
-    <View className="gap-3 rounded-card border border-surface-border bg-surface-raised p-4">
+    <View className="gap-3 rounded-card border border-surface-border bg-surface-raised border-t-surface-highlight p-4">
       <Pressable
         onPress={() => setOpen((v) => !v)}
         className="flex-row items-center gap-3"

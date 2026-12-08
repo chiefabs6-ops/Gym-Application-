@@ -239,6 +239,14 @@ Goal: a standalone app installed on a real Android phone that works fully offlin
   - Error boundary with a friendly crash screen (offline crash log saved locally, exportable).
   - Confirm the 3·2·1 and finish beeps are audible on the phone.
   - Remove the remaining `Alert.alert` calls (routine delete, exercise remove) in favour of sheets.
+- [ ] **1.7 Glow look ("A + tweaks")** (M), agreed 2026-12-08 (mockup: design canvas "Current layout + glow")
+  - Same layouts; near-black ground lit by emerald / teal / steel glows (`GlowBackground`, one layer behind the tabs,
+    one per pushed screen), smoked-glass cards with a lighter top edge, opaque `surface-sheet` for sheets and pop-ups.
+  - Small grey text one step lighter; glow dims to 60% while a workout is open; slow 14 s drift that stops with the
+    phone's reduce-motion setting; brighter rest banner; Bricolage Grotesque (OFL, `assets/fonts`) on big titles only;
+    80% tab bar with a faint top line. No card shadows (Android elevation shows through see-through cards).
+  - *Accept:* on the phone, every tab, a workout with the rest timer, the sheets and the food diary read clearly over
+    the glow; no shadow smears; titles use the new font; drift stops with reduce-motion on.
 - **Exit criteria:** you've used the installed app on your phone for real gym sessions in airplane mode; a backup
   round-trip has been tested; tests pass with one command.
 

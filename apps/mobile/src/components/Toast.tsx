@@ -22,7 +22,7 @@ export function Toast() {
   if (!toast) return null;
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + TAB_BAR_HEIGHT + 8 }}>
-      <View className="flex-row items-center gap-3 rounded-xl border border-surface-border bg-surface-elevated px-4 py-3">
+      <View className="flex-row items-center gap-3 rounded-xl border border-surface-border bg-surface-sheet px-4 py-3">
         <Text className="flex-1 text-sm text-ink" numberOfLines={2}>
           {toast.message}
         </Text>

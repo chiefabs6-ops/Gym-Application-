@@ -13,7 +13,7 @@ import {
   type AppSettings,
   type UnitSystem,
 } from '@gym/shared';
-import { updateRecord } from '../db/mutate';
+import { stageUpdate, write } from '../db/mutate';
 import { getLocalUser, getUserId } from '../db/repositories/user';
 
 /**
@@ -42,10 +42,16 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   update: async ({ unit, ...patch }) => {
     // Optimistic: UI reflects the change immediately; the DB write follows.
     set({ ...patch, ...(unit ? { unit } : {}) });
-    const user = await getLocalUser();
-    await updateRecord('users', await getUserId(), {
-      preferences: mergePreferences(user?.preferences, patch),
-      ...(unit ? { unit_system: unit } : {}),
+    const id = await getUserId();
+    // Read-merge-write under write()'s lock, so two quick updates can't overwrite each other's preferences.
+    await write(async () => {
+      const user = await getLocalUser();
+      return [
+        await stageUpdate('users', id, {
+          preferences: mergePreferences(user?.preferences, patch),
+          ...(unit ? { unit_system: unit } : {}),
+        }),
+      ];
     });
   },
 }));
