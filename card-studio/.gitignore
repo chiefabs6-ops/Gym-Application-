@@ -1,0 +1,4 @@
+art/*
+!art/.gitkeep
+out/
+__pycache__/
