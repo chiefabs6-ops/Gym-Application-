@@ -32,20 +32,14 @@ export interface RestAlertStyle {
 const channelFor = ({ sound, vibrate }: RestAlertStyle) =>
   sound ? (vibrate ? REST_CHANNELS.soundVibrate : REST_CHANNELS.soundOnly) : vibrate ? REST_CHANNELS.vibrateOnly : REST_CHANNELS.silent;
 
-export async function configureNotifications(): Promise<void> {
-  Notifications.setNotificationHandler({
-    // This handler only runs while the app is in the foreground. The rest timer then plays its own
-    // countdown/finish beeps (useRestTimerCues), so keep the notification silent and out of the way.
-    // In the background the OS shows it with sound as normal.
-    // Interval-timer alerts are hidden entirely in the foreground: the app beeps and shows the phase itself.
-    handleNotification: async (n) => {
-      const interval = n.request.content.data?.kind === INTERVAL_KIND;
-      if (interval) console.log(`[interval] alert in foreground "${n.request.content.title}" at ${Date.now()}`);
-      return { shouldShowBanner: false, shouldShowList: !interval, shouldPlaySound: false, shouldSetBadge: false };
-    },
-  });
-
-  if (Platform.OS === 'android') {
+/**
+ * Android 13+ shows its own alerts question when an app first creates a channel. So channels are only made once the
+ * permission is there (or being asked for), never at startup.
+ */
+let channelsReady: Promise<void> | null = null;
+function ensureChannels(): Promise<void> {
+  if (Platform.OS !== 'android') return Promise.resolve();
+  channelsReady ??= (async () => {
     for (const ch of Object.values(REST_CHANNELS)) {
       await Notifications.setNotificationChannelAsync(ch.id, {
         name: ch.name,
@@ -65,10 +59,67 @@ export async function configureNotifications(): Promise<void> {
     for (const id of LEGACY_CHANNELS) {
       await Notifications.deleteNotificationChannelAsync(id).catch(() => undefined);
     }
-  }
+  })().catch((e: unknown) => {
+    channelsReady = null; // tried again next time
+    throw e;
+  });
+  return channelsReady;
+}
 
-  const { status } = await Notifications.getPermissionsAsync();
-  if (status !== 'granted') await Notifications.requestPermissionsAsync();
+/** Whether the phone lets the app show alerts. Never asks. */
+export async function hasNotificationPermission(): Promise<boolean> {
+  try {
+    return (await Notifications.getPermissionsAsync()).status === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+/** False when Android won't show its question any more (refused before): only the phone's settings can turn alerts on. */
+export async function canAskForNotifications(): Promise<boolean> {
+  try {
+    return (await Notifications.getPermissionsAsync()).canAskAgain !== false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Shows Android's own question when the permission is still open. true when alerts are allowed afterwards.
+ * Call it only after the user said yes to our own line (see alertsAskStore).
+ */
+export async function ensureNotificationPermission(): Promise<boolean> {
+  try {
+    const current = await Notifications.getPermissionsAsync();
+    if (current.status === 'granted') {
+      await ensureChannels();
+      return true;
+    }
+    if (current.canAskAgain === false) return false;
+    await ensureChannels(); // Android needs a channel before it can ask
+    const asked = await Notifications.requestPermissionsAsync();
+    return asked.status === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+export async function configureNotifications(): Promise<void> {
+  Notifications.setNotificationHandler({
+    // This handler only runs while the app is in the foreground. The rest timer then plays its own
+    // countdown/finish beeps (useRestTimerCues), so keep the notification silent and out of the way.
+    // In the background the OS shows it with sound as normal.
+    // Interval-timer alerts are hidden entirely in the foreground: the app beeps and shows the phase itself.
+    handleNotification: async (n) => {
+      const interval = n.request.content.data?.kind === INTERVAL_KIND;
+      if (interval) console.log(`[interval] alert in foreground "${n.request.content.title}" at ${Date.now()}`);
+      return { shouldShowBanner: false, shouldShowList: !interval, shouldPlaySound: false, shouldSetBadge: false };
+    },
+  });
+
+  // Existing installs keep their channels refreshed at startup. A phone that hasn't allowed alerts yet gets them
+  // when the user says yes (ensureNotificationPermission); the app no longer asks at startup.
+  if (await hasNotificationPermission()) await ensureChannels();
 }
 
 /**
@@ -78,6 +129,8 @@ export async function configureNotifications(): Promise<void> {
 export async function scheduleRestDone(seconds: number, style: RestAlertStyle): Promise<string | null> {
   if (seconds <= 0) return null;
   try {
+    if (!(await hasNotificationPermission())) return null; // the in-app timer still works
+    await ensureChannels();
     return await Notifications.scheduleNotificationAsync({
       content: { title: 'Rest complete', body: 'Time for your next set 💪', sound: style.sound ? REST_SOUND : false, data: { kind: REST_KIND } },
       trigger: {
@@ -98,6 +151,8 @@ export async function scheduleRestDone(seconds: number, style: RestAlertStyle): 
 export async function scheduleAlertAt(at: number, title: string, body: string, style: RestAlertStyle): Promise<string | null> {
   if (at <= Date.now()) return null;
   try {
+    if (!(await hasNotificationPermission())) return null;
+    await ensureChannels();
     return await Notifications.scheduleNotificationAsync({
       content: { title, body, sound: style.sound ? REST_SOUND : false, data: { kind: INTERVAL_KIND } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: channelFor(style).id },

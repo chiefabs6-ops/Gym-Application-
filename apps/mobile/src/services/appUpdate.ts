@@ -14,6 +14,41 @@ export interface AvailableUpdate {
   /** Release title, e.g. "Gym Log 0.3.2: fixes". */
   title: string;
   sizeBytes: number | null;
+  /** The release text as plain text (no markdown signs, no links), at most NOTES_MAX_CHARS; null when empty. */
+  notes: string | null;
+}
+
+export const NOTES_MAX_CHARS = 800;
+
+/** Release text to plain text. It is shown as-is, so nothing in it can become a link or markup. */
+export function cleanReleaseNotes(body: unknown): string | null {
+  if (typeof body !== 'string') return null;
+  const text = body
+    .slice(0, NOTES_MAX_CHARS * 5) // far more than is shown; keeps the patterns below fast on any input
+    .replace(/\r\n?/g, '\n')
+    .replace(/```[^\n]*\n?/g, '')
+    .replace(/<\/?[a-z][^>\n]*>/gi, '') // tags only: "under < 5 kg" stays
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^\s{0,3}#{1,6}\s+/, '')
+        .replace(/^\s*>+\s?/, '')
+        .replace(/^\s*[-*+]\s+/, '• ')
+        .replace(/(\*\*|__|~~|`)/g, '')
+        .replace(/(^|\s)[*_]+(\S)/g, '$1$2')
+        .replace(/(\S)[*_]+(?=\s|$)/g, '$1')
+        .trimEnd(),
+    )
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!text) return null;
+  if (text.length <= NOTES_MAX_CHARS) return text;
+  const cut = text.slice(0, NOTES_MAX_CHARS - 1);
+  const lastSpace = cut.search(/\s\S*$/);
+  return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
 }
 
 /** Parses "v0.3.2" / "0.3.2" into numbers; null when it isn't a plain dotted version. */
@@ -36,6 +71,7 @@ export function compareVersions(a: string, b: string): number {
 interface ReleaseJson {
   tag_name?: unknown;
   name?: unknown;
+  body?: unknown;
   draft?: unknown;
   prerelease?: unknown;
   assets?: { name?: unknown; browser_download_url?: unknown; size?: unknown }[];
@@ -54,6 +90,7 @@ export function parseLatestRelease(json: unknown): AvailableUpdate | null {
     apkUrl: url,
     title: typeof r.name === 'string' && r.name ? r.name : r.tag_name,
     sizeBytes: typeof asset?.size === 'number' ? asset.size : null,
+    notes: cleanReleaseNotes(r.body),
   };
 }
 

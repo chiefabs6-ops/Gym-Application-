@@ -70,6 +70,8 @@ export const templateExerciseSchema = z.object({
   superset_group: z.string().min(1).max(32).nullable().default(null),
   /** Interval timer: after rest, start the next timed set's countdown by itself. null = not set (older routines). */
   auto_next: z.boolean().nullable().default(null),
+  /** Note shown with the exercise in every workout started from the routine. Older routines: null. */
+  notes: z.string().max(500).nullable().default(null),
 });
 
 export const workoutTemplateRowSchema = z.object({
@@ -81,6 +83,8 @@ export const workoutTemplateRowSchema = z.object({
   folder: z.string().min(1).max(60).nullable().default(null),
   /** Training-plan day this routine belongs to (see plans.ts). null = not linked. */
   plan_day_id: z.string().min(1).max(32).nullable().default(null),
+  /** true = always start with the routine's own numbers instead of last time's. */
+  keep_numbers: z.boolean().default(false),
   template_exercises: z.array(templateExerciseSchema).max(100),
 });
 
@@ -158,7 +162,8 @@ export const mealItemSchema = z.object({
   food_id: uuid.nullable(),
   builtin_food_id: builtinFoodId.nullable(),
   serving_label: z.string().min(1).max(60),
-  servings: z.number().positive().max(1000),
+  /** Amounts in g / ml are stored as that many 1 g servings, so this goes as high as `grams`. */
+  servings: z.number().positive().max(50_000),
   grams: z.number().positive().max(50_000),
   per100: nutrientsSchema,
 });
@@ -208,7 +213,7 @@ export const foodLogEntryRowSchema = z.object({
   batch_id: uuid.nullable(),
   name: z.string().min(1).max(120),
   serving_label: z.string().min(1).max(60).nullable(),
-  servings: z.number().positive().max(1000).nullable(),
+  servings: z.number().positive().max(50_000).nullable(),
   grams: z.number().positive().max(50_000).nullable(),
   ...nutrientColumns,
 });
@@ -328,7 +333,7 @@ export const TABLE_SPECS: Record<SyncTable, TableSpec> = {
     ownerColumn: 'user_id',
     refs: [],
     timestampColumns: BASE_TS,
-    booleanColumns: [],
+    booleanColumns: ['keep_numbers'],
     jsonColumns: ['template_exercises'],
   },
   workout_sessions: {

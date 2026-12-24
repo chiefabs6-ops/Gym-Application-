@@ -1,4 +1,4 @@
-import { volumeTypeSql } from '@gym/shared';
+import { volumeTypeSql, type MuscleGroup } from '@gym/shared';
 import { db } from '../client';
 
 /** History tab queries: the workout list, strength progress per lift, and when each plan day was last trained. */
@@ -16,7 +16,7 @@ export interface HistorySession {
 }
 
 /** Finished workouts, newest first, with their totals (no limit). Warm-ups never count toward volume. */
-export const HISTORY_SQL = `
+const historySql = (where = '') => `
   SELECT ws.id, ws.title, ws.start_time, ws.end_time,
          COALESCE(SUM(s.is_completed), 0) AS sets_done,
          COALESCE(SUM(CASE WHEN s.is_completed = 1 AND s.set_type <> 'warmup' AND ${volumeTypeSql('e')}
@@ -29,12 +29,46 @@ export const HISTORY_SQL = `
   LEFT JOIN session_exercises se ON se.session_id = ws.id AND se.deleted_at IS NULL
   LEFT JOIN exercise_definitions e ON e.id = se.exercise_id
   LEFT JOIN sets s ON s.session_exercise_id = se.id AND s.deleted_at IS NULL
-  WHERE ws.end_time IS NOT NULL AND ws.deleted_at IS NULL
+  WHERE ws.end_time IS NOT NULL AND ws.deleted_at IS NULL ${where}
   GROUP BY ws.id
   ORDER BY ws.start_time DESC`;
+export const HISTORY_SQL = historySql();
+
+/** HISTORY_SQL for workouts started at or after a time. Bind [start_time]. */
+export const HISTORY_SINCE_SQL = historySql('AND ws.start_time >= ?');
+
+/**
+ * One value that changes whenever anything in a finished workout does (edit, delete, restore). Screens recompute
+ * records from it; a workout in progress doesn't change it, so ticking sets costs nothing there. Sums, not the
+ * newest: a restore can bring back a row that is newer than ours but not the newest of all.
+ */
+export const HISTORY_VERSION_SQL = `
+  SELECT COUNT(*) || ':' || COALESCE(SUM(s.updated_at), 0) || ':' || COALESCE(SUM(se.updated_at), 0) || ':' ||
+         COALESCE(SUM(ws.updated_at), 0) AS v
+  FROM workout_sessions ws
+  LEFT JOIN session_exercises se ON se.session_id = ws.id
+  LEFT JOIN sets s ON s.session_exercise_id = se.id
+  WHERE ws.end_time IS NOT NULL`;
 
 /** One page of HISTORY_SQL. Bind [limit, offset]. */
 export const HISTORY_PAGE_SQL = `${HISTORY_SQL}
+  LIMIT ? OFFSET ?`;
+
+/** "?, ?, ?" for an IN (…) list. */
+export const marks = (n: number) => Array.from({ length: n }, () => '?').join(', ');
+
+/** Every name a finished workout has. Searched in JS, because SQL's LIKE knows no accents ("cwi" → "Ćwiczenia"). */
+export const WORKOUT_TITLES_SQL = `
+  SELECT DISTINCT title FROM workout_sessions WHERE deleted_at IS NULL AND end_time IS NOT NULL AND title IS NOT NULL`;
+
+/**
+ * A page of workouts that have one of `titles` titles or one of `exercises` exercises. Bind the titles, the exercise
+ * ids, then limit and offset.
+ */
+export const historySearchSql = (titles: number, exercises: number) =>
+  `${historySql(`AND (ws.title IN (${marks(titles)}) OR EXISTS (
+      SELECT 1 FROM session_exercises sx WHERE sx.session_id = ws.id AND sx.deleted_at IS NULL
+        AND sx.exercise_id IN (${marks(exercises)})))`)}
   LIMIT ? OFFSET ?`;
 
 /** The History list loads this many workouts at a time ("Load more" adds another page). */
@@ -88,9 +122,48 @@ export const STRENGTH_SQL = `
 
 export const strengthProgress = (since: number) => db.getAllAsync<LiftProgress>(STRENGTH_SQL, [since]);
 
-/** Latest finished workout per plan day. Bind the day ids. */
+export interface MuscleSetRow {
+  start_time: number;
+  muscle: MuscleGroup;
+  sets: number;
+  /** Summed time of those sets; cardio is shown in minutes. */
+  seconds: number;
+}
+
+/**
+ * Per finished workout and main muscle: ticked, non-warm-up sets and their time. Only the exercise's main muscle
+ * is counted. muscleWeeks() in packages/shared turns the rows into weeks. Bind [since].
+ */
+export const MUSCLE_SETS_SQL = `
+  SELECT ws.start_time, e.primary_muscle AS muscle, COUNT(*) AS sets, COALESCE(SUM(s.duration_s), 0) AS seconds
+  -- CROSS JOIN keeps this order: from the few recent workouts to their sets, not through every set ever logged.
+  FROM workout_sessions ws
+  CROSS JOIN session_exercises se ON se.session_id = ws.id
+  CROSS JOIN sets s ON s.session_exercise_id = se.id
+  JOIN exercise_definitions e ON e.id = se.exercise_id
+  WHERE s.is_completed = 1 AND s.set_type <> 'warmup'
+    AND s.deleted_at IS NULL AND se.deleted_at IS NULL AND ws.deleted_at IS NULL AND ws.end_time IS NOT NULL
+    AND ws.start_time >= ?
+  GROUP BY ws.id, e.primary_muscle
+  ORDER BY ws.start_time`;
+
+/** When the first finished workout was: averages only count the full weeks after it. */
+export const FIRST_WORKOUT_SQL = `
+  SELECT MIN(start_time) AS at FROM workout_sessions WHERE deleted_at IS NULL AND end_time IS NOT NULL`;
+
+export const muscleSets = (since: number) => db.getAllAsync<MuscleSetRow>(MUSCLE_SETS_SQL, [since]);
+
+/**
+ * A finished workout with at least one ticked set. A past workout that was opened but never filled in (the app was
+ * closed) has none, and must not count as a plan day.
+ */
+export const DONE_WORKOUT_SQL = `
+  deleted_at IS NULL AND end_time IS NOT NULL AND EXISTS (
+    SELECT 1 FROM session_exercises dx JOIN sets ds ON ds.session_exercise_id = dx.id
+    WHERE dx.session_id = workout_sessions.id AND dx.deleted_at IS NULL AND ds.deleted_at IS NULL AND ds.is_completed = 1)`;
+
+/** Latest done workout per plan day. Bind the day ids. */
 export const PLAN_DAY_LAST_SQL = (count: number) =>
   `SELECT plan_day_id, MAX(start_time) AS last_at FROM workout_sessions
-   WHERE deleted_at IS NULL AND end_time IS NOT NULL
-     AND plan_day_id IN (${Array.from({ length: count }, () => '?').join(', ')})
+   WHERE ${DONE_WORKOUT_SQL} AND plan_day_id IN (${marks(count)})
    GROUP BY plan_day_id`;

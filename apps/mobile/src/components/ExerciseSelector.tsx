@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { FlatList, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Archive, Pencil, Plus, Search, X } from 'lucide-react-native';
 import { MUSCLE_GROUPS, type ExerciseDefinitionRow, type MuscleGroup } from '@gym/shared';
+import { searchExercises } from '../db/search';
 import { useLiveQuery } from '../db/useLiveQuery';
 import { colors } from '../theme';
 import { shortDay } from './dates';
@@ -42,14 +43,16 @@ export function ExerciseSelector({ visible, onClose, onSelect, onSelectMany }: P
   const [editor, setEditor] = useState<ExerciseEditorTarget | null>(null);
   const [picked, setPicked] = useState<ExerciseListItem[]>([]);
 
-  const { data } = useLiveQuery<Row>(
+  const { data: all } = useLiveQuery<Row>(
     `SELECT id, name, primary_muscle, equipment, tracking_type, archived_at, (user_id IS NOT NULL) AS custom
      FROM exercise_definitions
-     WHERE deleted_at IS NULL AND name LIKE ? AND (archived_at IS NOT NULL) = ? AND (? IS NULL OR primary_muscle = ?)
-     ORDER BY name COLLATE NOCASE LIMIT 300`,
-    [`%${query.trim()}%`, showArchived ? 1 : 0, muscle, muscle],
+     WHERE deleted_at IS NULL AND (archived_at IS NOT NULL) = ? AND (? IS NULL OR primary_muscle = ?)
+     ORDER BY name COLLATE NOCASE`,
+    [showArchived ? 1 : 0, muscle, muscle],
     ['exercise_definitions'],
   );
+  // Searched here, not in SQL: words in any order, nicknames, muscle and equipment (see db/search.ts).
+  const data = useMemo(() => searchExercises(all, query), [all, query]);
   // Done in finished workouts lately: what you'll most likely add again.
   const { data: recent } = useLiveQuery<RecentRow>(
     `SELECT e.id, e.name, e.primary_muscle, e.equipment, e.tracking_type, e.archived_at, (e.user_id IS NOT NULL) AS custom,

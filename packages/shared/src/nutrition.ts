@@ -112,6 +112,19 @@ export const toLocalDateKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth(
 /** 00:00–02:59 local: the Food tab asks once whether to log to yesterday or today. */
 export const isLateNight = (d: Date) => d.getHours() < 3;
 
+const SAME_VISIT_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * The day a food screen should log to now, when it was opened for `date`. A screen left open overnight on "today" (or
+ * on the late-night "yesterday") moves to the new day; a day the user went to on purpose stays.
+ */
+export function rolledLogDate(date: string, openedAt: Date, now: Date): string {
+  if (isLateNight(now) || now.getTime() - openedAt.getTime() < SAME_VISIT_MS) return date;
+  const openedKey = toLocalDateKey(openedAt);
+  const meantNow = date === openedKey || (isLateNight(openedAt) && date === addDaysToKey(openedKey, -1));
+  return meantNow ? toLocalDateKey(now) : date;
+}
+
 export function addDaysToKey(key: string, days: number): string {
   const [y, m, d] = key.split('-').map(Number) as [number, number, number];
   // Local noon, so a DST change can never push the result onto the wrong day.

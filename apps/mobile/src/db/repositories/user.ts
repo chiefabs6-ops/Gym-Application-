@@ -3,7 +3,7 @@ import { db } from '../client';
 import { newId } from '../ids';
 import { getMeta, setMeta } from '../meta';
 import { fromSqlite, upsertRow } from '../rows';
-import { SYNC_TABLES } from '@gym/shared';
+import { SYNC_TABLES, parseSettings } from '@gym/shared';
 
 let cachedUserId: string | null = null;
 
@@ -29,6 +29,7 @@ export async function ensureLocalUser(): Promise<string> {
   };
   await upsertRow(db, 'users', row);
   await setMeta('user_id', id);
+  await setMeta('settings_pristine', '1');
   return (cachedUserId = id);
 }
 
@@ -39,6 +40,26 @@ export async function getUserId(): Promise<string> {
 export async function getLocalUser(): Promise<UserRow | null> {
   const raw = await db.getFirstAsync<Record<string, unknown>>('SELECT * FROM users WHERE id = ?', [await getUserId()]);
   return raw ? fromSqlite('users', raw) : null;
+}
+
+/**
+ * True only for someone who has never used the app: the first-launch pages were not done and nothing of theirs is
+ * stored yet (no changed setting, workout, routine, food entry, weigh-in, own food or own exercise). An update never
+ * shows the pages.
+ */
+export async function isNewUser(): Promise<boolean> {
+  const user = await getLocalUser();
+  if (parseSettings(user?.preferences).onboarded_at !== null) return false;
+  if (user && user.created_at !== user.updated_at && (await getMeta('settings_pristine')) !== '1') return false;
+  const row = await db.getFirstAsync<{ has_data: number }>(
+    `SELECT EXISTS (SELECT 1 FROM workout_sessions WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM workout_templates WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM food_log_entries WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM body_metrics WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM foods WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM exercise_definitions WHERE user_id IS NOT NULL AND deleted_at IS NULL) AS has_data`,
+  );
+  return row?.has_data !== 1;
 }
 
 /**

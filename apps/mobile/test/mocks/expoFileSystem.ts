@@ -37,6 +37,9 @@ export class File {
     filesOf(dir).delete(name);
   }
   async text() {
+    return this.textSync();
+  }
+  textSync() {
     const { dir, name } = split(this.uri);
     const content = filesOf(dir).get(name);
     if (content === undefined) throw new Error(`no such file ${this.uri}`);

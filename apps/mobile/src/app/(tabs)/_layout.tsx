@@ -2,7 +2,10 @@ import { StyleSheet, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Apple, ClipboardList, Dumbbell, History, Settings } from 'lucide-react-native';
 import { colors } from '../../theme';
+
 import { GlowBackground } from '../../components/GlowBackground';
+import { WorkoutBar } from '../../components/WorkoutBar';
+
 
 export default function TabsLayout() {
   // One glow layer behind all tabs (and the tab bar); tab scenes are transparent so it shows through.
@@ -10,6 +13,13 @@ export default function TabsLayout() {
     <View style={{ flex: 1 }}>
     <GlowBackground />
     <Tabs
+      // The running-workout bar takes its own space at the bottom of a tab, so it never covers a list.
+      screenLayout={({ children, route }) => (
+        <View style={{ flex: 1 }}>
+          <View style={{ flex: 1 }}>{children}</View>
+          <WorkoutBar tab={route.name} />
+        </View>
+      )}
       screenOptions={{
         headerShown: false,
         // The active tab brightens to white; green is kept for actions and finished training.

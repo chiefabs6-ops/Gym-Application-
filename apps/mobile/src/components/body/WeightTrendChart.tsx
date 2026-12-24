@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
-import Svg, { Circle, Line, Polyline, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Polyline, Text as SvgText } from 'react-native-svg';
 import { addDaysToKey } from '@gym/shared';
 import { colors } from '../../theme';
 
@@ -10,6 +10,9 @@ const PAD = 6;
 const LANE = 28;
 
 type Point = { local_date: string; value: number };
+
+/** From this many days on, dots are smaller and the labels show months. */
+const LONG_RANGE_DAYS = 150;
 
 /**
  * Weigh-ins as grey dots, the 30-day average as a green line and, when there's a goal, the goal pace as a
@@ -50,6 +53,8 @@ export function WeightTrendChart({
   const y = (kg: number) => PAD + (1 - (toDisplay(kg) - lo) / span) * (HEIGHT - PAD * 2);
   const yTick = (v: number) => PAD + (1 - (v - lo) / span) * (HEIGHT - PAD * 2);
   const end = line[line.length - 1];
+  const long = days >= LONG_RANGE_DAYS;
+  const label = long ? monthLabel : dayMonth;
 
   return (
     <View className="gap-1.5">
@@ -64,9 +69,8 @@ export function WeightTrendChart({
                 {String(t)}
               </SvgText>
             ))}
-            {shown.map((p, i) => (
-              <Circle key={i} cx={x(p.local_date)} cy={y(p.value)} r={2.5} fill="#6E6E78" />
-            ))}
+            {/* One path for all dots: a year can have hundreds. */}
+            <Path d={shown.map((p) => dot(x(p.local_date), y(p.value), long ? 1.5 : 2.5)).join('')} fill="#6E6E78" />
             {goal && (
               <Line
                 x1={x(goal[0].local_date)}
@@ -92,8 +96,8 @@ export function WeightTrendChart({
         )}
       </View>
       <View className="flex-row justify-between" style={{ paddingRight: LANE }}>
-        <Text className="text-[11px] text-ink-muted">{dayMonth(fromKey)}</Text>
-        <Text className="text-[11px] text-ink-muted">{dayMonth(addDaysToKey(fromKey, Math.round(days / 2)))}</Text>
+        <Text className="text-[11px] text-ink-muted">{label(fromKey)}</Text>
+        <Text className="text-[11px] text-ink-muted">{label(addDaysToKey(fromKey, Math.round(days / 2)))}</Text>
         <Text className="text-[11px] text-ink-muted">Today</Text>
       </View>
     </View>
@@ -107,6 +111,15 @@ function dayIndex(fromKey: string, key: string): number {
   };
   return Math.round((t(key) - t(fromKey)) / 86_400_000);
 }
+
+/** SVG path of a filled circle. */
+const dot = (cx: number, cy: number, r: number) => `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`;
+
+/** "Dec 2025": the full year, so it can't be read as a day. */
+const monthLabel = (key: string) => {
+  const [y, m, d] = key.split('-').map(Number) as [number, number, number];
+  return new Date(y, m - 1, d, 12).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+};
 
 const dayMonth = (key: string) => {
   const [y, m, d] = key.split('-').map(Number) as [number, number, number];

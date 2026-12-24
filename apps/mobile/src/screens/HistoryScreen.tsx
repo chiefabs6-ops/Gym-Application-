@@ -1,13 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, SectionList, Text, View } from 'react-native';
+import { Pressable, SectionList, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
+import { Plus, Search, X } from 'lucide-react-native';
 import { addDaysToKey, toLocalDateKey, weekStartKey } from '@gym/shared';
-import { HISTORY_PAGE_SIZE, HISTORY_PAGE_SQL, namesPreview, type HistorySession } from '../db/repositories/stats';
+import { HISTORY_PAGE_SIZE, HISTORY_PAGE_SQL, historySearchSql, namesPreview, WORKOUT_TITLES_SQL, type HistorySession } from '../db/repositories/stats';
+import { createPastSession } from '../db/repositories/workouts';
+import { matchesName, searchExercises } from '../db/search';
 import { useLiveQuery } from '../db/useLiveQuery';
+import { useHistoryVersion } from '../hooks/useHistoryVersion';
 import { useNextPlanDay } from '../hooks/usePlan';
-import { getSessionPRCount } from '../services/prEngine';
-import { useUnits } from '../state/settingsStore';
+import { useTodayKey } from '../hooks/useTodayKey';
+import { getSessionPRCounts } from '../services/prEngine';
+import { getSettings, useUnits } from '../state/settingsStore';
+import { saveFailed } from '../state/toastStore';
+import { colors } from '../theme';
+import { PastWorkoutSheet } from '../components/PastWorkoutSheet';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { StatsView } from './AnalyticsScreen';
 import BodyScreen from './BodyScreen';
@@ -27,13 +35,60 @@ export default function HistoryScreen() {
   useEffect(() => {
     if (params.view === 'body' || params.view === 'stats' || params.view === 'workouts') setView(params.view);
   }, [params.view, params.at]);
+  /** null = the search box is closed. */
+  const [search, setSearch] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   return (
     <SafeAreaView className="flex-1" edges={['top']}>
-      <Text className="px-5 pt-5 font-display text-2xl text-ink">History</Text>
-      <SegmentedControl value={view} options={VIEWS} onChange={setView} className="mx-4 my-3" />
-      {view === 'workouts' && <WorkoutsList />}
+      <View className="min-h-[60px] flex-row items-center pl-5 pr-3 pt-3">
+        <Text className="flex-1 font-display text-2xl text-ink">History</Text>
+        {view === 'workouts' && (
+          <>
+            <Pressable
+              onPress={() => setSearch((s) => (s === null ? '' : null))}
+              className="h-12 w-12 items-center justify-center rounded-full active:bg-surface-elevated"
+              accessibilityLabel={search === null ? 'Search workouts' : 'Close search'}
+            >
+              {search === null ? <Search size={20} color={colors.muted} /> : <X size={20} color={colors.muted} />}
+            </Pressable>
+            <Pressable
+              onPress={() => setAdding(true)}
+              className="h-12 w-12 items-center justify-center rounded-full active:bg-surface-elevated"
+              accessibilityLabel="Log a past workout"
+            >
+              <Plus size={22} color={colors.muted} />
+            </Pressable>
+          </>
+        )}
+      </View>
+      <SegmentedControl value={view} options={VIEWS} onChange={setView} className="mx-4 mb-3 mt-1" />
+      {view === 'workouts' && search !== null && (
+        <View className="mx-4 mb-3 flex-row items-center gap-2 rounded-xl bg-surface-elevated px-3">
+          <Search size={16} color={colors.muted} />
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            autoFocus
+            placeholder="Workout or exercise"
+            placeholderTextColor={colors.subtle}
+            className="min-h-12 flex-1 text-base text-ink"
+            accessibilityLabel="Search workouts"
+          />
+        </View>
+      )}
+      {view === 'workouts' && <WorkoutsList search={search?.trim() ?? ''} />}
       {view === 'stats' && <StatsView />}
       {view === 'body' && <BodyScreen />}
+      <PastWorkoutSheet
+        visible={adding}
+        onClose={() => setAdding(false)}
+        onCreate={(w) => {
+          setAdding(false);
+          createPastSession({ ...w, previousSource: getSettings().previous_source })
+            .then((id) => router.push({ pathname: '/workout/[id]', params: { id, past: '1' } }))
+            .catch(saveFailed);
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -47,44 +102,70 @@ interface Week {
 const WEEKDAY_LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
 /** Finished workouts grouped by Monday week, newest first; the current week is always shown. */
-function WorkoutsList() {
+function WorkoutsList({ search }: { search: string }) {
   const units = useUnits();
   const next = useNextPlanDay();
   // Asks for one more row than shown: the extra one says whether "Load more" is needed.
   const [limit, setLimit] = useState(HISTORY_PAGE_SIZE);
-  const { data: fetched } = useLiveQuery<HistorySession>(HISTORY_PAGE_SQL, [limit + 1, 0], [
-    'workout_sessions',
-    'session_exercises',
-    'sets',
-    'exercise_definitions',
-  ]);
+  const filtered = search !== '';
+  // Exercises are matched like in the exercise list: words in any order, nicknames, muscle and equipment.
+  const { data: exercises } = useLiveQuery<{ id: string; name: string; primary_muscle: string; equipment: string }>(
+    'SELECT id, name, primary_muscle, equipment FROM exercise_definitions WHERE deleted_at IS NULL',
+    [],
+    ['exercise_definitions'],
+  );
+  const { data: titles } = useLiveQuery<{ title: string }>(WORKOUT_TITLES_SQL, [], ['workout_sessions']);
+  const matching = useMemo(() => {
+    if (!filtered) return { titles: [], exercises: [] };
+    return {
+      titles: titles.map((t) => t.title).filter((t) => matchesName(t, search)),
+      exercises: searchExercises(exercises, search).map((e) => e.id),
+    };
+  }, [filtered, titles, exercises, search]);
+  const { data: fetched } = useLiveQuery<HistorySession>(
+    filtered ? historySearchSql(matching.titles.length, matching.exercises.length) : HISTORY_PAGE_SQL,
+    filtered ? [...matching.titles, ...matching.exercises, limit + 1, 0] : [limit + 1, 0],
+    ['workout_sessions', 'session_exercises', 'sets', 'exercise_definitions'],
+  );
   const hasMore = fetched.length > limit;
   const data = useMemo(() => fetched.slice(0, limit), [fetched, limit]);
-  const todayKey = toLocalDateKey(new Date());
+  const todayKey = useTodayKey();
   const thisWeek = weekStartKey(todayKey);
-  // Bumps when any logged set changes, so PR badges recompute after edits to older workouts.
-  const version = useMemo(() => data.map((r) => `${r.sets_done}:${r.volume_kg}`).join(','), [data]);
+  // PR badges recompute after edits to older workouts.
+  const version = useHistoryVersion();
+  const [prs, setPrs] = useState<Record<string, number>>({});
+  const shownIds = data.map((r) => r.id).join(',');
+  useEffect(() => {
+    let live = true;
+    void getSessionPRCounts(shownIds ? shownIds.split(',') : []).then((n) => live && setPrs(n));
+    return () => {
+      live = false;
+    };
+  }, [shownIds, version]);
 
   const weeks = useMemo(() => {
-    const out: Week[] = [{ key: thisWeek, title: 'This week', data: [] }];
+    // The current week always shows, except while searching: then only weeks with a match.
+    const out: Week[] = filtered ? [] : [{ key: thisWeek, title: 'This week', data: [] }];
     for (const row of data) {
       const key = weekStartKey(toLocalDateKey(new Date(row.start_time)));
-      let week = out[out.length - 1]!;
-      if (week.key !== key) {
-        week = { key, title: weekTitle(key), data: [] };
+      let week = out[out.length - 1];
+      if (!week || week.key !== key) {
+        week = { key, title: key === thisWeek ? 'This week' : weekTitle(key), data: [] };
         out.push(week);
       }
       week.data.push(row);
     }
     return out;
-  }, [data, thisWeek]);
+  }, [data, thisWeek, filtered]);
 
   return (
     <SectionList
       sections={weeks}
       keyExtractor={(r) => r.id}
       stickySectionHeadersEnabled={false}
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
+      ListEmptyComponent={<Text className="pt-10 text-center text-ink-subtle">No workouts match.</Text>}
       ListFooterComponent={
         hasMore ? (
           <Pressable
@@ -109,7 +190,7 @@ function WorkoutsList() {
           item={item}
           first={index === 0}
           last={index === section.data.length - 1}
-          version={version}
+          prs={prs[item.id] ?? 0}
           volume={units.format(item.volume_kg, 0)}
           distance={item.distance_m > 0 ? `${units.displayDistance(item.distance_m)} ${units.distanceLabel}` : null}
         />
@@ -127,9 +208,10 @@ function weekTitle(monday: string): string {
   const a = date(monday);
   const b = date(addDaysToKey(monday, 6));
   const month = (d: Date) => d.toLocaleDateString(undefined, { month: 'short' });
+  const year = b.getFullYear() === new Date().getFullYear() ? '' : ` ${b.getFullYear()}`; // old weeks look alike otherwise
   return a.getMonth() === b.getMonth()
-    ? `${a.getDate()}–${b.getDate()} ${month(b)}`
-    : `${a.getDate()} ${month(a)} – ${b.getDate()} ${month(b)}`;
+    ? `${a.getDate()}–${b.getDate()} ${month(b)}${year}`
+    : `${a.getDate()} ${month(a)} – ${b.getDate()} ${month(b)}${year}`;
 }
 
 function WeekHeader({
@@ -191,26 +273,17 @@ function WorkoutRow({
   item,
   first,
   last,
-  version,
+  prs,
   volume,
   distance,
 }: {
   item: HistorySession;
   first: boolean;
   last: boolean;
-  version: string;
+  prs: number;
   volume: string;
   distance: string | null;
 }) {
-  const [prs, setPrs] = useState(0);
-  useEffect(() => {
-    let live = true;
-    void getSessionPRCount(item.id).then((n) => live && setPrs(n));
-    return () => {
-      live = false;
-    };
-  }, [item.id, version]);
-
   const start = new Date(item.start_time);
   const minutes = Math.round((item.end_time - item.start_time) / 60_000);
   const stats = [`${minutes} min`, `${item.sets_done} sets`, item.volume_kg > 0 || !distance ? volume : distance];

@@ -103,6 +103,8 @@ model WorkoutTemplate {
   notes             String?
   folder            String?
   planDayId         String?   @map("plan_day_id")
+  /// true = start with the routine's own numbers instead of last time's
+  keepNumbers       Boolean   @default(false) @map("keep_numbers")
   /// [{ exercise_id, order_index, target_sets, target_reps, rest_seconds, target_weight_kg, rep_min, rep_max, sets }]
   /// synced as one LWW document
   templateExercises Json      @default("[]") @map("template_exercises")

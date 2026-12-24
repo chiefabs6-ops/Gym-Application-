@@ -23,7 +23,7 @@ module.exports = {
         },
         accent: { DEFAULT: '#10B981', soft: '#10B98126', muted: '#064E3B' },
         action: '#0066FF',
-        ink: { DEFAULT: '#F4F4F5', muted: '#A1A1AA', subtle: '#8E8E96', faint: '#71717A' },
+        ink: { DEFAULT: '#F4F4F5', muted: '#A1A1AA', subtle: '#9B9BA3', faint: '#95959D' },
         pr: '#F59E0B',
         // Supersets / circuits (labels A1, A2, links).
         superset: '#60A5FA',

@@ -10,6 +10,7 @@ import {
   createRecipe,
   deleteBatchEntry,
   finishBatch,
+  lastCookedWeight,
   logFromBatch,
   logRecipeOneOff,
   openBatches,
@@ -52,6 +53,20 @@ describe('recipes', () => {
     expect(row).toMatchObject({ kind: 'recipe', recipe_id: recipeId, batch_id: null, name: 'Chilli', grams: 300 });
     expect(row!.kcal).toBeCloseTo(540);
     expect(await openBatches()).toEqual([]);
+  });
+
+  it('finds recipes with or without accents, words in any order', async () => {
+    await createRecipe('Gołąbki z ryżem', chilliIngredients);
+    expect((await searchRecipes('golabki')).map((r) => r.name)).toEqual(['Gołąbki z ryżem']);
+    expect((await searchRecipes('ryzem gołąbki')).map((r) => r.name)).toEqual(['Gołąbki z ryżem']);
+    expect(await searchRecipes('')).toHaveLength(2);
+  });
+
+  it('counts a batch as empty when less than half a gram is left', async () => {
+    const { batchId } = await startBatch({ recipeId, cookedWeightG: 500.35, firstPortionG: 250, meal: 'dinner', localDate: '2026-10-26' });
+    await logFromBatch({ batchId, grams: 250.3, meal: 'lunch', localDate: '2026-10-27' });
+    expect(await openBatches()).toEqual([]);
+    expect((await getRecord('recipe_batches', batchId))!.finished_at).not.toBeNull();
   });
 
   it('batch tracks what is left and finishes at 0 g', async () => {
@@ -136,6 +151,24 @@ describe('recipes', () => {
     expect(await batchRemaining(batchId)).toBe(200);
     const copy = await db.getFirstAsync<Record<string, unknown>>(`SELECT * FROM food_log_entries WHERE local_date = '2026-10-27' AND deleted_at IS NULL`);
     expect(copy).toMatchObject({ kind: 'recipe', batch_id: null, recipe_id: recipeId, grams: 400 });
+  });
+
+  it('remembers the cooked weight of the newest batch, none when never batched', async () => {
+    expect(await lastCookedWeight(recipeId)).toBeNull();
+    await startBatch({ recipeId, cookedWeightG: 700, firstPortionG: 100, meal: 'dinner', localDate: '2026-10-20' });
+    await new Promise((r) => setTimeout(r, 5));
+    const { batchId } = await startBatch({ recipeId, cookedWeightG: 650, firstPortionG: 100, meal: 'dinner', localDate: '2026-10-26' });
+    expect(await lastCookedWeight(recipeId)).toBe(650);
+    await undoStartBatch(batchId, (await liveEntries()).find((e) => e.batch_id === batchId)!.id as string);
+    expect(await lastCookedWeight(recipeId)).toBe(700);
+  });
+
+  it('changing an ingredient amount leaves past diary days alone', async () => {
+    const one = await logRecipeOneOff({ recipeId, cookedWeightG: 600, gramsEaten: 300, meal: 'dinner', localDate: '2026-10-26' });
+    const changed = chilliIngredients.map((ing, i) => (i === 0 ? { ...ing, grams: 500 } : ing));
+    await updateRecipe(recipeId, { ingredients: changed });
+    expect((await getRecord('recipes', recipeId))!.ingredients[0]).toMatchObject({ grams: 500 });
+    expect((await getRecord('food_log_entries', one))!.kcal).toBeCloseTo(540);
   });
 
   it('undoing a new batch removes its first portion and the batch', async () => {

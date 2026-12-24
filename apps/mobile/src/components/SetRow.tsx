@@ -21,9 +21,10 @@ import { useEffortSheet } from './EffortSheet';
 import { usePlateSheet } from './PlateCalculatorSheet';
 import { useIntervalRun, useIntervalRunStore } from '../state/intervalRunStore';
 import { useStopwatchStore } from '../state/stopwatchStore';
+import { saveFailed, showToast } from '../state/toastStore';
 import { colors } from '../theme';
 import { PRBadge } from './PRBadge';
-import { parseSetNumber } from './setNumber';
+import { fitsSet, parseSetNumber } from './setNumber';
 
 export interface SetViewRow {
   id: string;
@@ -43,7 +44,7 @@ export interface SetViewRow {
 interface Props {
   set: SetViewRow;
   trackingType: TrackingType;
-  /** 1-based number among non-warmup sets. */
+  /** 1-based number among the warm-ups (for a warm-up) or among the other sets. */
   workingNumber: number;
   previous?: PreviousSet;
   prKinds?: PRKind[];
@@ -177,30 +178,40 @@ export const SetRow = memo(function SetRow({
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = null;
   };
-  /** Changed, valid fields as a DB patch (unchanged display text is skipped to avoid kg↔lb rounding churn). */
+  /**
+   * Changed, valid fields as a DB patch (unchanged display text is skipped to avoid kg↔lb rounding churn). A number
+   * that is too big to store goes back to the saved one, with a message.
+   */
   const typedPatch = () => {
     const { texts: t, set: current } = latest.current;
     const shown = textOf(current);
     const patch: Partial<Record<(typeof column)[SetField], number | null>> = {};
+    let refused = false;
     for (const f of fields) {
       if (t[f].trim() === shown[f]) continue;
       const v = valueOf(f, t[f]);
-      if (v !== undefined) patch[column[f]] = v;
+      if (v === undefined) continue;
+      if (fitsSet(column[f], v)) patch[column[f]] = v;
+      else {
+        refused = true;
+        setTexts((p) => ({ ...p, [f]: shown[f] }));
+        showToast({ message: `${t[f].trim()} is too big. Check the number.` });
+      }
     }
-    return patch;
+    return { patch, refused };
   };
-  const commitTyped = () => {
+  const commitTyped = async () => {
     cancelPendingSave();
-    const patch = typedPatch();
-    if (Object.keys(patch).length > 0) void updateSet(latest.current.set.id, patch);
+    const { patch } = typedPatch();
+    if (Object.keys(patch).length > 0) await updateSet(latest.current.set.id, patch).catch(saveFailed);
   };
   const scheduleSave = () => {
     cancelPendingSave();
-    saveTimer.current = setTimeout(commitTyped, 600);
+    saveTimer.current = setTimeout(() => void commitTyped(), 600);
   };
   useEffect(
     () => () => {
-      if (saveTimer.current) commitTyped(); // flush on unmount (e.g. leaving the workout screen)
+      if (saveTimer.current) void commitTyped(); // flush on unmount (e.g. leaving the workout screen)
     },
     [], // eslint-disable-line react-hooks/exhaustive-deps
   );
@@ -222,7 +233,7 @@ export const SetRow = memo(function SetRow({
     setTexts(textOf(prevValues));
     const patch: Partial<Record<(typeof column)[SetField], number | null>> = {};
     for (const f of fields) patch[column[f]] = prevValues[column[f]] ?? null;
-    void updateSet(set.id, patch);
+    void updateSet(set.id, patch).catch(saveFailed);
   };
 
   const toggle = () => {
@@ -231,7 +242,12 @@ export const SetRow = memo(function SetRow({
     Keyboard.dismiss();
     if (!completed) {
       // Adopt ghost values for anything left blank, then persist before completing.
-      const patch = typedPatch();
+      const { patch, refused } = typedPatch();
+      // Ticking now would log the old number in place of the one that was refused.
+      if (refused) return void (Object.keys(patch).length > 0 && updateSet(set.id, patch).catch(saveFailed));
+      // Ticked while its stopwatch is running: that ends the set, so the measured time is the set's time.
+      const measured = useStopwatchStore.getState().stop(set.id);
+      if (measured > 0) patch.duration_s = measured;
       const adopted: Partial<Record<(typeof column)[SetField], number | null>> = {};
       for (const f of fields) {
         const col = column[f];
@@ -240,7 +256,7 @@ export const SetRow = memo(function SetRow({
       }
       setTexts((t) => ({ ...t, ...textOf({ ...set, ...adopted }) }));
       const changed = fields.some((f) => adopted[column[f]] !== set[column[f]]);
-      if (changed) void updateSet(set.id, adopted);
+      if (changed) void updateSet(set.id, adopted).catch(saveFailed);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Animated.sequence([
         Animated.spring(scale, { toValue: 1.18, useNativeDriver: true, speed: 40 }),
@@ -259,7 +275,7 @@ export const SetRow = memo(function SetRow({
       holdTimer.current = setTimeout(() => {
         holdTimer.current = null;
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        commitTyped();
+        void commitTyped();
         const typed = valueOf('weight', latest.current.texts.weight);
         usePlateSheet.getState().open(set.id, typed ?? set.weight_kg ?? prevValues?.weight_kg ?? null);
       }, 500);
@@ -279,6 +295,10 @@ export const SetRow = memo(function SetRow({
     return trackingType === 'weighted_bodyweight' ? 'BW' : units.label;
   };
 
+  /** "set 2" / "warm-up 1", and "Weight, set 2": what a screen reader says for this row and its boxes. */
+  const spokenSet = `${set.set_type === 'warmup' ? 'warm-up' : 'set'} ${workingNumber}`;
+  const spoken = (f: SetField) => `${{ weight: 'Weight', reps: 'Reps', duration: 'Time', distance: 'Distance' }[f]}, ${spokenSet}`;
+
   const type = SET_TYPE_STYLE[set.set_type];
   const rowBg = fill.interpolate({ inputRange: [0, 1], outputRange: ['#10B98100', '#10B9811F'] });
   const inputClass = `rounded-lg px-2 py-2 text-center text-base font-semibold ${
@@ -295,7 +315,7 @@ export const SetRow = memo(function SetRow({
               onLongPress={() => onOpenSetType(set)}
               hitSlop={6}
               className={`h-8 w-9 flex-row items-center justify-center gap-0.5 rounded-lg ${type.bg}`}
-              accessibilityLabel={`Set ${workingNumber}, ${set.set_type}. Tap to mark warm-up, drop set or failure`}
+              accessibilityLabel={`${spokenSet.charAt(0).toUpperCase()}${spokenSet.slice(1)}, ${set.set_type}. Tap to mark warm-up, drop set or failure`}
             >
               <Text className={`font-bold ${type.text}`}>{type.label || workingNumber}</Text>
               {/* ▾ affordance: the badge opens the set-type menu */}
@@ -317,25 +337,24 @@ export const SetRow = memo(function SetRow({
                 <TimedInput
                   setId={set.id}
                   text={texts.duration}
+                  label={spoken('duration')}
                   placeholder={placeholder('duration')}
                   inputClass={inputClass}
                   onChangeText={(t) => {
                     setTexts((p) => ({ ...p, duration: t }));
                     scheduleSave();
                   }}
-                  onEndEditing={commitTyped}
+                  onEndEditing={() => void commitTyped()}
                   onStartCountdown={
                     onStartInterval && set.duration_s
-                      ? () => {
-                          commitTyped();
-                          onStartInterval(set.id);
-                        }
+                      ? // The countdown reads the set's time from the database: save a just-typed one first.
+                        () => void commitTyped().then(() => onStartInterval(set.id))
                       : undefined
                   }
                   onStopped={(seconds) => {
                     cancelPendingSave();
                     setTexts((p) => ({ ...p, duration: formatDuration(seconds) }));
-                    void updateSet(set.id, { duration_s: seconds }).then(() => onToggleComplete(set.id, true));
+                    void updateSet(set.id, { duration_s: seconds }).then(() => onToggleComplete(set.id, true)).catch(saveFailed);
                     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                   }}
                 />
@@ -346,13 +365,14 @@ export const SetRow = memo(function SetRow({
                     setTexts((p) => ({ ...p, [f]: t }));
                     scheduleSave();
                   }}
-                  onEndEditing={commitTyped}
+                  onEndEditing={() => void commitTyped()}
                   // Long-press a weight box → plate calculator (TextInput has no onLongPress, so time the press).
                   {...(f === 'weight' && trackingType === 'weight_reps' ? plateLongPress : {})}
                   keyboardType={f === 'reps' || f === 'duration' ? 'number-pad' : 'decimal-pad'}
                   placeholder={placeholder(f)}
                   placeholderTextColor={colors.faint}
                   selectTextOnFocus
+                  accessibilityLabel={spoken(f)}
                   className={`flex-1 ${inputClass}`}
                 />
               )}
@@ -408,6 +428,7 @@ export const SetRow = memo(function SetRow({
 function TimedInput({
   setId,
   text,
+  label,
   placeholder,
   inputClass,
   onChangeText,
@@ -417,6 +438,8 @@ function TimedInput({
 }: {
   setId: string;
   text: string;
+  /** Spoken by a screen reader. */
+  label: string;
   placeholder: string;
   inputClass: string;
   onChangeText: (t: string) => void;
@@ -436,8 +459,11 @@ function TimedInput({
 
   const toggle = () => {
     const store = useStopwatchStore.getState();
-    if (running) onStopped(store.stop(setId));
-    else {
+    if (running) {
+      // Under a second is a double tap on ⏱, not a set.
+      const seconds = store.stop(setId);
+      if (seconds > 0) onStopped(seconds);
+    } else {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       store.start(setId);
       setNow(Date.now());
@@ -460,6 +486,7 @@ function TimedInput({
           onChangeText={onChangeText}
           onEndEditing={onEndEditing}
           keyboardType="number-pad"
+          accessibilityLabel={label}
           placeholder={placeholder}
           placeholderTextColor={colors.faint}
           selectTextOnFocus

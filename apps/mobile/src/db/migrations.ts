@@ -282,6 +282,10 @@ const MIGRATIONS: string[] = [
     hidden_by TEXT
   );
   `,
+  // v8: routines start with last time's numbers unless this is on.
+  `
+  ALTER TABLE workout_templates ADD COLUMN keep_numbers INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 async function seedCanonicalExercises(): Promise<void> {

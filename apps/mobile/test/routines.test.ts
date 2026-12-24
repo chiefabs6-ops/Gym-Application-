@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { templateExerciseSchema, type TemplateExercise } from '@gym/shared';
+import { templateExerciseSchema, workoutTemplateRowSchema, type TemplateExercise } from '@gym/shared';
 import { db } from '../src/db/client';
 import { getRecord } from '../src/db/mutate';
 import {
@@ -16,6 +16,7 @@ import {
   renameFolder,
   updateTemplate,
 } from '../src/db/repositories/templates';
+import { saveSessionAsRoutine } from '../src/db/repositories/plan';
 import * as workouts from '../src/db/repositories/workouts';
 import { BENCH, SQUAT, freshApp } from './helpers';
 
@@ -98,6 +99,155 @@ describe('routines: folders, duplicate, targets', () => {
       { set_type: 'working', weight_kg: 120, reps: null, exercise_id: SQUAT },
       { set_type: 'working', weight_kg: 120, reps: null, exercise_id: SQUAT },
     ]);
+  });
+
+  it('starts with last time’s numbers, unless the routine keeps its own', async () => {
+    const t = await createTemplate('Push', [te(BENCH, { target_sets: 2, target_reps: 8, target_weight_kg: 60 })]);
+    const first = await workouts.startSession({ templateId: t.id });
+    expect((await sessionSets(first)).map((s) => [s.weight_kg, s.reps])).toEqual([[60, 8], [60, 8]]);
+    const ids = await db.getAllAsync<{ id: string }>('SELECT s.id FROM sets s JOIN session_exercises se ON se.id = s.session_exercise_id WHERE se.session_id = ? ORDER BY s.order_index', [first]);
+    await workouts.updateSet(ids[0]!.id, { weight_kg: 62.5, reps: 10 });
+    await workouts.setCompleted(ids[0]!.id, true);
+    await workouts.finishSession(first);
+
+    const second = await workouts.startSession({ templateId: t.id });
+    expect((await sessionSets(second)).map((s) => [s.weight_kg, s.reps])).toEqual([[62.5, 10], [62.5, 8]]);
+
+    await updateTemplate(t.id, { keep_numbers: true });
+    const fixed = await workouts.startSession({ templateId: t.id });
+    expect((await sessionSets(fixed)).map((s) => [s.weight_kg, s.reps])).toEqual([[60, 8], [60, 8]]);
+    expect(await getRecord('workout_templates', await duplicateTemplate(t.id))).toMatchObject({ keep_numbers: true });
+  });
+
+  it('keeps heavy and back-off sets apart when an exercise is in the routine twice', async () => {
+    const t = await createTemplate('Bench twice', [
+      te(BENCH, { target_sets: 1, target_reps: 5, target_weight_kg: 100 }),
+      te(SQUAT, { order_index: 1, target_sets: 1 }),
+      te(BENCH, { order_index: 2, target_sets: 1, target_reps: 12, target_weight_kg: 70 }),
+    ]);
+    const first = await workouts.startSession({ templateId: t.id });
+    const ids = await db.getAllAsync<{ id: string }>('SELECT s.id FROM sets s JOIN session_exercises se ON se.id = s.session_exercise_id WHERE se.session_id = ? ORDER BY se.order_index', [first]);
+    await workouts.updateSet(ids[0]!.id, { weight_kg: 102.5 });
+    await workouts.updateSet(ids[2]!.id, { weight_kg: 72.5 });
+    for (const s of ids) await workouts.setCompleted(s.id, true);
+    await workouts.finishSession(first);
+    const second = await workouts.startSession({ templateId: t.id });
+    const bench = (await sessionSets(second)).filter((s) => s.exercise_id === BENCH);
+    expect(bench.map((s) => [s.weight_kg, s.reps])).toEqual([[102.5, 5], [72.5, 12]]);
+    // The lock-screen button uses the same rule for a blank second slot.
+    const blank = await db.getAllAsync<{ id: string }>('SELECT s.id FROM sets s JOIN session_exercises se ON se.id = s.session_exercise_id WHERE se.session_id = ? ORDER BY se.order_index', [second]);
+    await workouts.updateSet(blank[2]!.id, { weight_kg: null, reps: null });
+    await workouts.prepareNextSet(second, 2);
+    expect((await sessionSets(second))[2]).toMatchObject({ weight_kg: 72.5, reps: 12 });
+  });
+
+  describe('“last time” of an exercise that is in a workout twice', () => {
+    const heavyAndBackOff = () =>
+      createTemplate('Push A', [
+        te(BENCH, { target_sets: 1, target_reps: 5, target_weight_kg: 60 }),
+        te(BENCH, { order_index: 1, target_sets: 1, target_reps: 5, target_weight_kg: 40 }),
+      ]);
+    const slots = (id: string) =>
+      db.getAllAsync<{ id: string }>('SELECT s.id FROM sets s JOIN session_exercises se ON se.id = s.session_exercise_id WHERE se.session_id = ? AND s.deleted_at IS NULL ORDER BY se.order_index, s.order_index', [id]);
+    let clock = 0;
+    /** Does the workout with these weights, one per exercise; null = not ticked. */
+    const doIt = async (id: string, weights: (number | null)[]) => {
+      for (const [i, s] of (await slots(id)).entries()) {
+        if (weights[i] == null) continue;
+        await workouts.updateSet(s.id, { weight_kg: weights[i], reps: 5 });
+        await workouts.setCompleted(s.id, true);
+      }
+      await workouts.finishSession(id);
+      clock += 1_000;
+      await db.runAsync('UPDATE workout_sessions SET start_time = ? WHERE id = ?', [clock, id]);
+    };
+    const startsAt = async (templateId: string) => {
+      const id = await workouts.startSession({ templateId });
+      const weights = (await sessionSets(id)).map((s) => s.weight_kg);
+      return { id, weights };
+    };
+
+    it('machine taken: skipped, then added again at the end', async () => {
+      const t = await createTemplate('Push', [te(BENCH, { target_sets: 1, target_reps: 5, target_weight_kg: 60 })]);
+      await doIt((await startsAt(t.id)).id, [80]);
+      const second = await startsAt(t.id);
+      await workouts.addExerciseToSession(second.id, BENCH);
+      await doIt(second.id, [null, 85]);
+      expect((await startsAt(t.id)).weights).toEqual([85]);
+    });
+
+    it('another routine has it once: the back-off slot keeps its own last weight', async () => {
+      const a = await heavyAndBackOff();
+      const b = await createTemplate('Push B', [te(BENCH, { target_sets: 1, target_reps: 5, target_weight_kg: 50 })]);
+      await doIt((await startsAt(a.id)).id, [105, 75]);
+      const other = await startsAt(b.id);
+      expect(other.weights).toEqual([105]);
+      await doIt(other.id, [95]);
+      expect((await startsAt(a.id)).weights).toEqual([95, 75]);
+    });
+
+    it('the heavy slot was skipped last time: it goes back to the workout before', async () => {
+      const a = await heavyAndBackOff();
+      await doIt((await startsAt(a.id)).id, [102.5, 72.5]);
+      await doIt((await startsAt(a.id)).id, [null, 75]);
+      expect((await startsAt(a.id)).weights).toEqual([102.5, 75]);
+    });
+
+    it('a back-off slot that was never done keeps the routine’s numbers', async () => {
+      const single = await createTemplate('Push', [te(BENCH, { target_sets: 1 })]);
+      await doIt((await startsAt(single.id)).id, [100]);
+      expect((await startsAt((await heavyAndBackOff()).id)).weights).toEqual([100, 40]);
+    });
+  });
+
+  it('puts the routine’s note on the exercise, and “Save as routine” keeps the workout’s', async () => {
+    const t = await createTemplate('Push', [te(BENCH, { notes: ' seat 4 ' }), te(SQUAT, { order_index: 1 })]);
+    const id = await workouts.startSession({ templateId: t.id });
+    const notes = (await db.getAllAsync<{ id: string; notes: string | null }>('SELECT id, notes FROM session_exercises WHERE session_id = ? ORDER BY order_index', [id]));
+    expect(notes.map((n) => n.notes)).toEqual(['seat 4', null]);
+    await workouts.updateSessionExerciseNotes(notes[1]!.id, 'narrow stance');
+    await db.runAsync('UPDATE sets SET is_completed = 1 WHERE session_exercise_id IN (SELECT id FROM session_exercises WHERE session_id = ?)', [id]);
+    await workouts.finishSession(id);
+    const saved = await getRecord('workout_templates', await saveSessionAsRoutine(id, { title: 'Copy', folder: null, planDayId: null }));
+    expect(saved!.template_exercises.map((e) => e.notes)).toEqual(['seat 4', 'narrow stance']);
+  });
+
+  it('a swapped exercise loses the routine’s note but keeps your own; swapping back returns it', async () => {
+    const t = await createTemplate('Push', [te(BENCH, { notes: 'seat 4' })]);
+    expect((await getRecord('workout_templates', await duplicateTemplate(t.id)))!.template_exercises[0]!.notes).toBe('seat 4');
+    const id = await workouts.startSession({ templateId: t.id });
+    const row = () => db.getFirstAsync<{ id: string; exercise_id: string; notes: string | null }>('SELECT id, exercise_id, notes FROM session_exercises WHERE session_id = ?', [id]);
+    const slot = (await row())!.id;
+    await workouts.replaceSessionExercise(slot, SQUAT);
+    expect(await row()).toMatchObject({ exercise_id: SQUAT, notes: null });
+    await workouts.replaceSessionExercise(slot, BENCH);
+    expect(await row()).toMatchObject({ exercise_id: BENCH, notes: 'seat 4' });
+    await workouts.updateSessionExerciseNotes(slot, 'go lighter');
+    await workouts.replaceSessionExercise(slot, SQUAT);
+    expect(await row()).toMatchObject({ exercise_id: SQUAT, notes: 'go lighter' });
+  });
+
+  it('still starts a routine saved before notes and “keep numbers” existed', async () => {
+    const t = await createTemplate('Old', [te(BENCH, { target_sets: 1, target_reps: 8, target_weight_kg: 60 })]);
+    const { notes: _n, ...old } = t.template_exercises[0]!;
+    await db.runAsync('UPDATE workout_templates SET template_exercises = ? WHERE id = ?', [JSON.stringify([old]), t.id]);
+    const id = await workouts.startSession({ templateId: t.id });
+    expect((await sessionSets(id)).map((s) => [s.weight_kg, s.reps])).toEqual([[60, 8]]);
+    const { keep_numbers: _k, ...row } = t;
+    expect(workoutTemplateRowSchema.parse({ ...row, template_exercises: [old] })).toMatchObject({ keep_numbers: false, template_exercises: [{ notes: null }] });
+  });
+
+  it('“same routine” ignores workouts of other routines', async () => {
+    const own = await createTemplate('Push', [te(BENCH, { target_sets: 1, target_reps: 8, target_weight_kg: 60 })]);
+    const other = await createTemplate('Heavy', [te(BENCH, { target_sets: 1, target_reps: 3, target_weight_kg: 90 })]);
+    const s = await workouts.startSession({ templateId: other.id });
+    const [set] = await db.getAllAsync<{ id: string }>('SELECT s.id FROM sets s JOIN session_exercises se ON se.id = s.session_exercise_id WHERE se.session_id = ?', [s]);
+    await workouts.setCompleted(set!.id, true);
+    await workouts.finishSession(s);
+    const numbers = async (previousSource: 'same_routine' | 'last_session') =>
+      (await sessionSets(await workouts.startSession({ templateId: own.id, previousSource }))).map((x) => [x.weight_kg, x.reps]);
+    expect(await numbers('same_routine')).toEqual([[60, 8]]);
+    expect(await numbers('last_session')).toEqual([[90, 3]]);
   });
 
   it('rejects an invalid template (per-set list can’t be empty)', async () => {

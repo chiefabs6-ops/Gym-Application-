@@ -20,11 +20,13 @@ import { IntervalRunBanner } from './IntervalRunBanner';
 import { updateSet } from '../db/repositories/workouts';
 import { useLiveQuery } from '../db/useLiveQuery';
 import { usePreviousPerformance } from '../db/usePreviousPerformance';
-import { matchPrevious } from '../db/matchPrevious';
-import { parseSetNumber } from './setNumber';
+import { matchPrevious, occurrenceAt } from '../db/matchPrevious';
+import { fitsSet, parseSetNumber } from './setNumber';
 import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
 import { useRestTimer, useRestTimerStore } from '../state/restTimerStore';
 import { useSettingsStore, useUnits } from '../state/settingsStore';
+import { useStopwatchStore } from '../state/stopwatchStore';
+import { saveFailed } from '../state/toastStore';
 import { colors } from '../theme';
 
 /** True while the keyguard is up (updates on screen on/off, unlock, and app foreground). */
@@ -125,7 +127,13 @@ function LockedWorkout({ sessionId }: { sessionId: string }) {
   const targetPos = target ? exSets.indexOf(target) : -1;
 
   const previousSource = useSettingsStore((s) => s.previous_source);
-  const lastTime = usePreviousPerformance(exercise?.exercise_id ?? '', sessionId, previousSource, sessionRows[0]?.template_id ?? null);
+  const lastTime = usePreviousPerformance(
+    exercise?.exercise_id ?? '',
+    sessionId,
+    previousSource,
+    sessionRows[0]?.template_id ?? null,
+    exercise ? occurrenceAt(exercises.map((e) => e.exercise_id), index) : null,
+  );
   const ghost = targetPos >= 0 ? matchPrevious(exSets, lastTime)[targetPos] : undefined;
 
   if (!exercise) {
@@ -292,12 +300,18 @@ function SetEditor({
 }) {
   const units = useUnits();
   const fields = TRACKING_FIELDS[trackingType];
-  const [values, setValues] = useState<Values>(() => ({
+  // Only what was changed here is state. The rest follows the set and last time's numbers, which load a moment later.
+  const [edited, setEdited] = useState<Partial<Values>>({});
+  const start: Values = {
     weight: set.weight_kg ?? ghost?.weight_kg ?? null,
     reps: set.reps ?? ghost?.reps ?? null,
     duration: set.duration_s ?? ghost?.duration_s ?? null,
     distance: set.distance_m ?? ghost?.distance_m ?? null,
-  }));
+  };
+  const values: Values = { ...start, ...edited };
+  /** Text being typed, per field; dropped when the box is left or −/+ is used, so the box shows the real value. */
+  const [typing, setTyping] = useState<Partial<Record<SetField, string>>>({});
+  const stopTyping = (f: SetField) => setTyping(({ [f]: _done, ...rest }) => rest);
   const [saving, setSaving] = useState(false);
 
   const weightStep = units.toKg(units.unit === 'imperial' ? 5 : 2.5);
@@ -305,9 +319,12 @@ function SetEditor({
   const step: Record<SetField, number> = { weight: weightStep, reps: 1, duration: 5, distance: distanceStep };
   const bump = (f: SetField, dir: 1 | -1) => {
     void Haptics.selectionAsync();
-    setValues((v) => {
-      const next = Math.max(0, (v[f] ?? 0) + dir * step[f]);
-      return { ...v, [f]: f === 'reps' || f === 'duration' ? Math.round(next) : Number(next.toFixed(4)) };
+    stopTyping(f);
+    setEdited((e) => {
+      const now = { ...start, ...e }[f];
+      const next = Math.max(0, (now ?? 0) + dir * step[f]);
+      const value = f === 'reps' || f === 'duration' ? Math.round(next) : Number(next.toFixed(4));
+      return fitsSet(column[f], value) ? { ...e, [f]: value } : e;
     });
   };
 
@@ -338,6 +355,9 @@ function SetEditor({
     return Math.round(n);
   };
 
+  /** A typed number the database won't take (a missed decimal point): Done waits, so nothing wrong is saved. */
+  const tooBig = fields.some((f) => !fitsSet(column[f], values[f]));
+
   return (
     <View className="mt-6 gap-4">
       {fields.map((f) => (
@@ -346,14 +366,20 @@ function SetEditor({
             <Minus size={26} color={colors.ink} />
           </StepButton>
           <View className="flex-1 items-center rounded-2xl bg-surface-elevated py-2">
-            <NumberField
-              value={display(f)}
-              placeholder={f === 'weight' && trackingType === 'weighted_bodyweight' ? 'BW' : '—'}
-              keyboard={f === 'reps' || f === 'duration' ? 'number-pad' : 'decimal-pad'}
-              onCommit={(text) => {
+            {/* Tap to type. Every keystroke counts, so Done never reads a stale value. */}
+            <TextInput
+              value={typing[f] ?? display(f)}
+              onChangeText={(text) => {
+                setTyping((t) => ({ ...t, [f]: text }));
                 const v = parse(f, text);
-                if (v !== undefined) setValues((cur) => ({ ...cur, [f]: v }));
+                if (v !== undefined) setEdited((e) => ({ ...e, [f]: v }));
               }}
+              onEndEditing={() => stopTyping(f)}
+              keyboardType={f === 'reps' || f === 'duration' ? 'number-pad' : 'decimal-pad'}
+              selectTextOnFocus
+              placeholder={f === 'weight' && trackingType === 'weighted_bodyweight' ? 'BW' : '—'}
+              placeholderTextColor={colors.faint}
+              className="min-w-24 text-center text-4xl font-bold tabular-nums text-ink"
             />
             <Text className="text-xs uppercase tracking-widest text-ink-subtle">{label(f)}</Text>
           </View>
@@ -363,13 +389,18 @@ function SetEditor({
         </View>
       ))}
 
+      {tooBig && <Text className="text-center text-sm text-settype-failure">That number is too big. Check it first.</Text>}
       <Pressable
-        disabled={saving}
+        disabled={saving || tooBig}
         onPress={() => {
           setSaving(true);
-          void onDone(values).finally(() => setSaving(false));
+          // A stopwatch running on this set: the time it measured is the set's time, unless one was entered here.
+          const measured = useStopwatchStore.getState().stop(set.id);
+          void onDone(measured > 0 && edited.duration === undefined ? { ...values, duration: measured } : values)
+            .catch(saveFailed)
+            .finally(() => setSaving(false));
         }}
-        className={`mt-2 h-16 flex-row items-center justify-center gap-2 rounded-2xl bg-accent ${saving ? 'opacity-60' : 'active:opacity-80'}`}
+        className={`mt-2 h-16 flex-row items-center justify-center gap-2 rounded-2xl bg-accent ${saving || tooBig ? 'opacity-60' : 'active:opacity-80'}`}
         accessibilityLabel="Mark this set as done"
       >
         <Check size={24} color={colors.bg} strokeWidth={3} />
@@ -379,43 +410,6 @@ function SetEditor({
   );
 }
 
-/** Big number you can tap to type; commits on every keystroke, so Done never reads a stale value. */
-function NumberField({
-  value,
-  placeholder,
-  keyboard,
-  onCommit,
-}: {
-  value: string;
-  placeholder: string;
-  keyboard: 'number-pad' | 'decimal-pad';
-  onCommit: (text: string) => void;
-}) {
-  const [text, setText] = useState(value);
-  const [focused, setFocused] = useState(false);
-  useEffect(() => {
-    if (!focused) setText(value);
-  }, [value, focused]);
-  return (
-    <TextInput
-      value={text}
-      onChangeText={(t) => {
-        setText(t);
-        onCommit(t);
-      }}
-      onFocus={() => setFocused(true)}
-      onEndEditing={() => {
-        setFocused(false);
-        onCommit(text);
-      }}
-      keyboardType={keyboard}
-      selectTextOnFocus
-      placeholder={placeholder}
-      placeholderTextColor={colors.faint}
-      className="min-w-24 text-center text-4xl font-bold tabular-nums text-ink"
-    />
-  );
-}
 
 function StepButton({ onPress, label, children }: { onPress: () => void; label: string; children: React.ReactNode }) {
   return (

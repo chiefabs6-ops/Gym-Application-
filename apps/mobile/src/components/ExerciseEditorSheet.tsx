@@ -91,7 +91,9 @@ export function ExerciseEditorSheet({ target, onClose, onSaved }: Props) {
     if (!cleaned || saving) return;
     setSaving(true);
     try {
-      const taken = await findNameClash(cleaned, existing?.id ?? null);
+      // An unchanged name is never a clash: an update may have added a built-in exercise with the same one.
+      const sameName = existing !== null && cleaned.toLowerCase() === existing.name.toLowerCase();
+      const taken = sameName ? null : await findNameClash(cleaned, existing?.id ?? null);
       if (taken) {
         setClash(taken);
         return;

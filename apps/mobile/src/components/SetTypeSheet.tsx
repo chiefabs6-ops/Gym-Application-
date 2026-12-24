@@ -3,10 +3,30 @@ import { Pressable, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Check, Trash2 } from 'lucide-react-native';
 import { SET_TYPES, type SetType } from '@gym/shared';
-import { removeSet, updateSet, updateSetNotes } from '../db/repositories/workouts';
+import { removeSet, restoreSet, updateSet, updateSetNotes } from '../db/repositories/workouts';
+import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
+import { useIntervalRunStore } from '../state/intervalRunStore';
+import { saveFailed, showToast } from '../state/toastStore';
 import { colors } from '../theme';
 import { SET_TYPE_STYLE, type SetViewRow } from './SetRow';
 import { BottomSheet } from './BottomSheet';
+
+/** Deletes a set and offers to put it back (a record badge it had comes back with it). */
+async function deleteWithUndo(id: string): Promise<void> {
+  const badge = useActiveWorkoutStore.getState().prHits[id];
+  const row = await removeSet(id);
+  if (!row) return;
+  const undo = async () => {
+    const newId = await restoreSet(row);
+    if (!newId) return;
+    if (badge) useActiveWorkoutStore.setState((s) => ({ prHits: { ...s.prHits, [newId]: badge } }));
+    // A running interval countdown goes on with the set under its new id.
+    useIntervalRunStore.setState((s) =>
+      s.run?.setIds.includes(id) ? { run: { ...s.run, setIds: s.run.setIds.map((x) => (x === id ? newId : x)) } } : s,
+    );
+  };
+  showToast({ message: 'Set deleted', actionLabel: 'Undo', onAction: () => void undo().catch(saveFailed) });
+}
 
 const DESCRIPTIONS: Record<SetType, { title: string; hint: string }> = {
   warmup: { title: 'Warm-up', hint: 'Excluded from volume and PRs' },
@@ -71,7 +91,7 @@ export function SetTypeSheet({ set, onClose }: { set: SetViewRow | null; onClose
       />
       <Pressable
         onPress={() => {
-          if (set) void removeSet(set.id);
+          if (set) void deleteWithUndo(set.id).catch(saveFailed);
           onClose();
         }}
         className="mt-2 flex-row items-center gap-3 rounded-xl px-3 py-3"

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { parseSetNumber } from '../src/components/setNumber';
+import { fitsSet, parseSetNumber } from '../src/components/setNumber';
+
+describe('fitsSet', () => {
+  it('refuses numbers the database would not take', () => {
+    expect(fitsSet('weight_kg', 102.5)).toBe(true);
+    expect(fitsSet('weight_kg', 10_250)).toBe(false);
+    expect(fitsSet('reps', 8.5)).toBe(false);
+    expect(fitsSet('reps', null)).toBe(true);
+  });
+});
 
 describe('parseSetNumber', () => {
   it('parses dot and comma decimals', () => {

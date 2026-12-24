@@ -7,6 +7,9 @@ import { kcalFromKj, saltFromSodiumMg, type Nutrients } from './nutrition';
  */
 export interface ParsedLabel {
   per100: Partial<Nutrients>;
+  /** 'ml' when the table is per 100 ml (drinks). */
+  basis: 'g' | 'ml';
+  /** One portion, in `basis` units. */
   servingGrams: number | null;
   found: (keyof Nutrients)[];
 }
@@ -31,22 +34,61 @@ function per100Column(lines: string[]): number {
   for (const line of lines) {
     const at100 = line.search(/100\s*(g|ml)\b/i);
     if (at100 < 0) continue;
-    // A portion column is "portion"/"serving" or "per <n> g" with n ≠ 100.
-    const portion = [...line.matchAll(/portion|serving|per\s*(\d+(?:[.,]\d+)?)\s*g\b/gi)].find((m) => m[1] === undefined || toNumber(m[1]) !== 100);
+    // A portion column is "portion"/"serving" or "per <n> g" (or ml) with n ≠ 100.
+    const portion = [...line.matchAll(/portion|serving|per\s*(\d+(?:[.,]\d+)?)\s*(?:g|ml)\b/gi)].find((m) => m[1] === undefined || toNumber(m[1]) !== 100);
     return portion?.index !== undefined && portion.index < at100 ? 1 : 0;
   }
   return 0;
 }
 
-function servingGrams(lines: string[]): number | null {
+function servingGrams(lines: string[], basis: 'g' | 'ml'): number | null {
   for (const line of lines) {
-    const re = /(?:portion|serving|per)\D{0,12}?(\d+(?:[.,]\d+)?)\s*g\b/gi;
+    const re = new RegExp(`(?:portion|serving|per)\\D{0,12}?(\\d+(?:[.,]\\d+)?)\\s*${basis}\\b`, 'gi');
     for (const m of line.matchAll(re)) {
       const g = toNumber(m[1]!);
       if (g !== 100) return g;
     }
   }
   return null;
+}
+
+/** The "Reference intake of an average adult (8400 kJ / 2000 kcal)" footnote: a day's worth, not this food's values. */
+const isReferenceLine = (line: string) =>
+  /reference intake of|average adult/i.test(line) ||
+  (/daily (?:intake|value|amount)/i.test(line) && /\b(?:2[., ]?000|8[., ]?400)\b/.test(line));
+
+/** Energy numbers can be over 1,000, so "1,046" is a thousand separator there, not a decimal. */
+const energyNumber = (s: string) => (/^\d+[.,]\d{3}$/.test(s) ? Number(s.replace(/[.,]/, '')) : toNumber(s));
+
+/**
+ * Energy values of a row. The unit follows each number ("1046 kJ / 250 kcal"), or the row names its units first
+ * ("kJ 1046 kcal 250", "(kJ/kcal) 1046/250").
+ */
+function energyValues(line: string): { kcal: number[]; kj: number[] } {
+  const out = { kcal: [] as number[], kj: [] as number[] };
+  // "1 046" is one number; "per 100 g" and "13%" aren't energy.
+  const text = line.replace(/\b(\d) (?=\d{3}\b)/g, '$1').replace(/\d+(?:[.,]\d+)?\s*(?:%|g\b|ml\b)/gi, ' ');
+  const tokens = [...text.matchAll(/(\d+(?:[.,]\d+)?)|kcal|kj/gi)].map((m) =>
+    m[1] !== undefined ? energyNumber(m[1]) : (m[0].toLowerCase() as 'kcal' | 'kj'),
+  );
+  if (typeof tokens[0] === 'string' && typeof tokens[tokens.length - 1] === 'number') {
+    let units: ('kcal' | 'kj')[] = [];
+    let n = 0;
+    for (const t of tokens) {
+      if (typeof t === 'number') out[units[n++ % units.length]!].push(t);
+      else {
+        if (n > 0) units = [];
+        n = 0;
+        units.push(t);
+      }
+    }
+  } else {
+    tokens.forEach((t, i) => {
+      const unit = tokens[i + 1];
+      if (typeof t === 'number' && typeof unit === 'string') out[unit].push(t);
+    });
+  }
+  return out;
 }
 
 /** Numbers on a row after its label, with units. */
@@ -80,12 +122,13 @@ export function rowsFromOcrLines(lines: OcrLine[]): string[] {
 
 export function parseNutritionLabel(lines: string[]): ParsedLabel {
   const col = per100Column(lines);
+  const basis = lines.some((l) => /100\s*ml\b/i.test(l)) && !lines.some((l) => /100\s*g\b/i.test(l)) ? 'ml' : 'g';
   const per100: Partial<Nutrients> = {};
 
   for (const line of lines) {
+    if (isReferenceLine(line)) continue;
     if (/energy|kcal|kj/i.test(line)) {
-      const kcal = [...line.matchAll(/(\d+(?:[.,]\d+)?)\s*kcal/gi)].map((m) => toNumber(m[1]!));
-      const kj = [...line.matchAll(/(\d+(?:[.,]\d+)?)\s*kj/gi)].map((m) => toNumber(m[1]!));
+      const { kcal, kj } = energyValues(line);
       if (per100.kcal === undefined) {
         if (kcal.length > 0) per100.kcal = kcal[Math.min(col, kcal.length - 1)];
         else if (kj.length > 0) per100.kcal = kcalFromKj(kj[Math.min(col, kj.length - 1)]!);
@@ -105,5 +148,5 @@ export function parseNutritionLabel(lines: string[]): ParsedLabel {
     }
   }
 
-  return { per100, servingGrams: servingGrams(lines), found: Object.keys(per100) as (keyof Nutrients)[] };
+  return { per100, basis, servingGrams: servingGrams(lines, basis), found: Object.keys(per100) as (keyof Nutrients)[] };
 }

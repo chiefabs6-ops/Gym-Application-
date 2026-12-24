@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { Minus, Plus, Settings2 } from 'lucide-react-native';
 import {
   DEFAULT_PLATE_PROFILES,
+  MAX_PLATE_PROFILES,
   computePlates,
   formatWeightNumber,
   fromDisplayWeight,
@@ -13,6 +14,7 @@ import {
 } from '@gym/shared';
 import { updateSet } from '../db/repositories/workouts';
 import { useSettingsStore } from '../state/settingsStore';
+import { saveFailed } from '../state/toastStore';
 import { colors } from '../theme';
 import { BottomSheet } from './BottomSheet';
 
@@ -81,7 +83,7 @@ export function PlateCalculatorSheet() {
   const use = () => {
     if (setId) {
       void Haptics.selectionAsync();
-      void updateSet(setId, { weight_kg: load.totalKg });
+      void updateSet(setId, { weight_kg: load.totalKg }).catch(saveFailed);
     }
     close();
   };
@@ -115,17 +117,19 @@ export function PlateCalculatorSheet() {
               <Text className={`text-sm ${g.id === active.id ? 'font-semibold text-accent' : 'text-ink-muted'}`}>{g.name}</Text>
             </Pressable>
           ))}
-          <Pressable
-            onPress={() => {
-              const id = `gym${Date.now().toString(36)}`;
-              save([...profiles, { ...DEFAULT_PLATE_PROFILES[unit], id, name: `Gym ${profiles.length + 1}` }], id);
-              setEditing(true);
-            }}
-            className="flex-row items-center gap-1 rounded-full border border-dashed border-surface-border px-3 py-1.5"
-          >
-            <Plus size={13} color={colors.muted} />
-            <Text className="text-sm text-ink-muted">Gym</Text>
-          </Pressable>
+          {profiles.length < MAX_PLATE_PROFILES && (
+            <Pressable
+              onPress={() => {
+                const id = `gym${Date.now().toString(36)}`;
+                save([...profiles, { ...DEFAULT_PLATE_PROFILES[unit], id, name: `Gym ${profiles.length + 1}` }], id);
+                setEditing(true);
+              }}
+              className="flex-row items-center gap-1 rounded-full border border-dashed border-surface-border px-3 py-1.5"
+            >
+              <Plus size={13} color={colors.muted} />
+              <Text className="text-sm text-ink-muted">Gym</Text>
+            </Pressable>
+          )}
         </ScrollView>
 
         {editing ? (

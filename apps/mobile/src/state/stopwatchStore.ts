@@ -8,7 +8,7 @@ interface StopwatchState {
   setId: string | null;
   startedAt: number | null;
   start: (setId: string) => void;
-  /** Stops and returns the elapsed whole seconds (0 if it wasn't running for this set). */
+  /** Stops and returns the elapsed whole seconds (0, and nothing stopped, if it wasn't running for this set). */
   stop: (setId: string) => number;
 }
 
@@ -18,7 +18,8 @@ export const useStopwatchStore = create<StopwatchState>()((set, get) => ({
   start: (setId) => set({ setId, startedAt: Date.now() }),
   stop: (setId) => {
     const { setId: running, startedAt } = get();
+    if (running !== setId || startedAt === null) return 0;
     set({ setId: null, startedAt: null });
-    return running === setId && startedAt ? Math.max(0, Math.round((Date.now() - startedAt) / 1000)) : 0;
+    return Math.max(0, Math.round((Date.now() - startedAt) / 1000));
   },
 }));

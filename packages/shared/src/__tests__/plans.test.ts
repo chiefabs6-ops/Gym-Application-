@@ -5,6 +5,7 @@ import {
   movePlanDay,
   nextPlanDay,
   planCycle,
+  planDayTitle,
   PLAN_PRESETS,
   planFromPreset,
   removedDayIds,
@@ -15,6 +16,21 @@ import {
 import { parseSettings } from '../settings';
 
 const ppc = () => planFromPreset('push_pull_cardio')!;
+
+describe('planDayTitle', () => {
+  it('adds "day" only when the name does not have it', () => {
+    expect(['Push', 'Leg day', 'Day 4', 'Monday'].map(planDayTitle)).toEqual(['Push day', 'Leg day', 'Day 4', 'Monday']);
+    expect(['Upper A', 'Workout 2', 'Full body'].map(planDayTitle)).toEqual(['Upper A', 'Workout 2', 'Full body day']);
+  });
+});
+
+describe('preset days', () => {
+  it('have unique ids within a plan, and push / pull stay linked when legs replaces cardio', () => {
+    for (const p of PLAN_PRESETS) expect(new Set(p.days.map((d) => d.id)).size).toBe(p.days.length);
+    expect(removedDayIds(ppc(), planFromPreset('push_pull_legs'))).toEqual(['cardio']);
+    expect(removedDayIds(ppc(), planFromPreset('upper_lower'))).toEqual(['push', 'pull', 'cardio']);
+  });
+});
 
 describe('presets', () => {
   it('has Push / Pull / Cardio with fixed ids', () => {

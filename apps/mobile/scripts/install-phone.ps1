@@ -36,11 +36,19 @@ if (-not $devices) {
   & $adb devices
   Fail 'No phone found. Plug it in, unlock it and accept the "Allow USB debugging" prompt, then re-run.'
 }
-Write-Host "Phone: $(($devices[0] -split "`t")[0])"
+# A plugged-in phone wins over a running emulator; every adb call below targets it (adb fails when it has to guess).
+$serials = @($devices | ForEach-Object { ($_ -split "`t")[0] })
+$phones = @($serials | Where-Object { $_ -notlike 'emulator-*' })
+if ($phones.Count -gt 1) { Fail "More than one phone connected ($($phones -join ', ')). Unplug all but one, then re-run." }
+$serial = if ($phones.Count -eq 1) { $phones[0] } else { $serials[0] }
+Write-Host "Phone: $serial"
 
 # --- prebuild when native config changed ----------------------------------------
 function Get-NativeHash {
-  $files = 'app.json', 'package.json' | ForEach-Object { Join-Path $mobile $_ }
+  $files = @('app.json', 'package.json' | ForEach-Object { Join-Path $mobile $_ })
+  # Copied into android/ by the prebuild: icons, splash, the rest alert sound and the title font.
+  $files += 'assets\branding', 'assets\sounds', 'assets\fonts' | ForEach-Object { Join-Path $mobile $_ } |
+    Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -File | Sort-Object Name | ForEach-Object { $_.FullName } }
   # .NET directly, not Get-FileHash: `npm run phone` starts Windows PowerShell 5.1, which can't load that
   # cmdlet when launched from a PowerShell 7 terminal (inherited PSModulePath) -> empty hash, prebuild never detected.
   $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -91,7 +99,7 @@ if (-not $SkipBuild) {
 # --- install (-r = update in place, keeps the phone's workouts) -----------------
 if (-not (Test-Path $apk)) { Fail "no APK at $apk (run without -SkipBuild)" }
 Step 'Installing on phone (keeps data)'
-$out = & $adb install -r $apk 2>&1 | Out-String
+$out = & $adb -s $serial install -r $apk 2>&1 | Out-String
 if ($out -notmatch 'Success') {
   Write-Host $out
   if ($out -match 'INSTALL_FAILED_UPDATE_INCOMPATIBLE') {
@@ -102,7 +110,7 @@ if ($out -notmatch 'Success') {
 Write-Host 'Installed'
 
 if (-not $NoLaunch) {
-  & $adb shell monkey -p $package -c android.intent.category.LAUNCHER 1 *> $null
+  & $adb -s $serial shell monkey -p $package -c android.intent.category.LAUNCHER 1 *> $null
   Write-Host 'App opened on phone'
 }
 Write-Host "`nDone." -ForegroundColor Green

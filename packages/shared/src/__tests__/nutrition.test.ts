@@ -10,6 +10,7 @@ import {
   sumNutrients,
   per100FromServing,
   resolveLogDate,
+  rolledLogDate,
   saltFromSodiumMg,
   scaleNutrients,
   toDisplayFoodAmount,
@@ -17,6 +18,22 @@ import {
 } from '../nutrition';
 
 const egg = { kcal: 143, protein_g: 12.6, carbs_g: 0.7, fat_g: 9.5, fibre_g: null, sugars_g: 0.4, sat_fat_g: 3.1, salt_g: null };
+
+describe('rolledLogDate', () => {
+  const at = (day: number, hour: number) => new Date(2026, 9, day, hour, 0);
+
+  it('moves a screen left open overnight to the new day', () => {
+    expect(rolledLogDate('2026-10-26', at(26, 22), at(27, 8))).toBe('2026-10-27');
+    expect(rolledLogDate('2026-10-26', at(27, 1), at(27, 8))).toBe('2026-10-27'); // chose "yesterday" at 1 am
+  });
+
+  it('stays put during a visit, late at night, and on a day picked on purpose', () => {
+    expect(rolledLogDate('2026-10-26', at(26, 22), at(26, 23))).toBe('2026-10-26');
+    expect(rolledLogDate('2026-10-26', at(26, 22), at(27, 1))).toBe('2026-10-26');
+    expect(rolledLogDate('2026-10-20', at(26, 22), at(27, 8))).toBe('2026-10-20');
+    expect(rolledLogDate('2026-10-25', at(26, 9), at(26, 15))).toBe('2026-10-25');
+  });
+});
 
 describe('nutrition', () => {
   it('scales per-100 values and keeps unknowns unknown', () => {

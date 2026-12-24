@@ -1,16 +1,20 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import Storage from 'expo-sqlite/kv-store';
 import * as Notifications from 'expo-notifications';
 import { formatSetSummary, type TrackingType } from '@gym/shared';
 import { useLiveQuery } from '../db/useLiveQuery';
 import {
   COMPLETE_SET_ACTION,
   dismissWorkoutNotification,
+  repostWorkoutNotification,
   showWorkoutNotification,
 } from '../services/workoutNotification';
+import { useAlertsAskStore } from '../state/alertsAskStore';
 import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
 import { useIntervalRun } from '../state/intervalRunStore';
 import { useRestTimerStore } from '../state/restTimerStore';
 import { useSettingsStore } from '../state/settingsStore';
+import { saveFailed } from '../state/toastStore';
 
 interface Row {
   se_id: string;
@@ -24,6 +28,9 @@ interface Row {
   distance_m: number | null;
 }
 
+/** Post time of the card whose "Complete set" was handled last, so Android handing over the same press again is ignored. */
+const HANDLED_KEY = 'workout-card-handled';
+
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
 /**
@@ -36,15 +43,21 @@ export function WorkoutNotificationSync() {
 
   // "Complete set" pressed (app running, possibly in the background or with the screen locked).
   useEffect(() => {
+    const complete = (postedAt: number) => {
+      Storage.setItemSync(HANDLED_KEY, String(postedAt));
+      void Notifications.clearLastNotificationResponseAsync?.().catch(() => undefined);
+      void useActiveWorkoutStore.getState().completeNextSet().catch(saveFailed);
+    };
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      if (response.actionIdentifier === COMPLETE_SET_ACTION) void useActiveWorkoutStore.getState().completeNextSet();
+      if (response.actionIdentifier === COMPLETE_SET_ACTION) complete(response.notification.date);
     });
-    // Pressed while the app process was dead: Android relaunches us with the response waiting.
+    // Pressed while the app process was dead: Android relaunches us with the response waiting. `date` is when the card
+    // was posted, not pressed, so it can be old (a long rest); it only has to belong to this workout.
     void Notifications.getLastNotificationResponseAsync().then((response) => {
       if (response?.actionIdentifier !== COMPLETE_SET_ACTION) return;
-      const age = Date.now() - response.notification.date;
-      if (age < 60_000) void useActiveWorkoutStore.getState().completeNextSet();
-      void Notifications.clearLastNotificationResponseAsync?.().catch(() => undefined);
+      const postedAt = response.notification.date;
+      if (Storage.getItemSync(HANDLED_KEY) === String(postedAt)) return;
+      if (postedAt >= (useActiveWorkoutStore.getState().startedAt ?? Infinity)) complete(postedAt);
     });
     return () => sub.remove();
   }, []);
@@ -109,9 +122,14 @@ function ActiveCard({ sessionId }: { sessionId: string }) {
     };
   }, [rows, currentIndex, restEndsAt, unit, runText]);
 
+  // Alerts were just turned on: the card posted before that never showed.
+  const grants = useAlertsAskStore((s) => s.grants);
+  const shownGrants = useRef(grants);
   useEffect(() => {
-    void showWorkoutNotification(card);
-  }, [card]);
+    if (shownGrants.current === grants) return void showWorkoutNotification(card);
+    shownGrants.current = grants;
+    void repostWorkoutNotification(card);
+  }, [card, grants]);
   useEffect(() => () => void dismissWorkoutNotification(), []);
   return null;
 }

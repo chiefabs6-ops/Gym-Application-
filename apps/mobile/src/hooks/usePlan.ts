@@ -4,6 +4,9 @@ import { PLAN_DAY_LAST_SQL } from '../db/repositories/stats';
 import { useLiveQuery } from '../db/useLiveQuery';
 import { useSettingsStore } from '../state/settingsStore';
 
+/** What DONE_WORKOUT_SQL reads: ticking the first set of a past workout can move the plan. */
+const PLAN_TABLES = ['workout_sessions', 'session_exercises', 'sets'];
+
 /** The plan and its next day (after the last finished workout's day). null = no plan, or still loading. */
 export function useNextPlanDay(): { plan: TrainingPlan; day: PlanDay } | null {
   const plan = useSettingsStore((s) => s.training_plan);
@@ -11,7 +14,7 @@ export function useNextPlanDay(): { plan: TrainingPlan; day: PlanDay } | null {
   const { data, loading } = useLiveQuery<{ plan_day_id: string }>(
     ids.length ? LAST_PLAN_DAY_SQL(ids.length) : 'SELECT NULL AS plan_day_id WHERE 0',
     ids,
-    ['workout_sessions'],
+    PLAN_TABLES,
   );
   if (!plan || loading) return null;
   return { plan, day: nextPlanDay(plan, data[0]?.plan_day_id ?? null) };
@@ -31,11 +34,11 @@ export function usePlanCycle(): PlanCycleView | null {
   const plan = useSettingsStore((s) => s.training_plan);
   const ids = plan?.days.map((d) => d.id) ?? [];
   const none = 'SELECT NULL AS plan_day_id, NULL AS last_at WHERE 0';
-  const last = useLiveQuery<{ plan_day_id: string }>(ids.length ? LAST_PLAN_DAY_SQL(ids.length) : none, ids, ['workout_sessions']);
+  const last = useLiveQuery<{ plan_day_id: string }>(ids.length ? LAST_PLAN_DAY_SQL(ids.length) : none, ids, PLAN_TABLES);
   const dates = useLiveQuery<{ plan_day_id: string; last_at: number }>(
     ids.length ? PLAN_DAY_LAST_SQL(ids.length) : none,
     ids,
-    ['workout_sessions'],
+    PLAN_TABLES,
   );
   if (!plan || last.loading || dates.loading) return null;
   const { next, done } = planCycle(plan, last.data[0]?.plan_day_id ?? null);

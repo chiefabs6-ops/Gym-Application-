@@ -1,12 +1,39 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { kgToLb, percentChange, toLocalDateKey, weeklyTraining } from '@gym/shared';
-import { HISTORY_SQL, strengthProgress, type HistorySession, type LiftProgress } from '../db/repositories/stats';
+import { router } from 'expo-router';
+import { Info } from 'lucide-react-native';
+import {
+  MUSCLE_GROUPS,
+  MUSCLE_SETS_BUILD,
+  MUSCLE_SETS_MIN,
+  addDaysToKey,
+  firstFullWeek,
+  kgToLb,
+  muscleWeeks,
+  percentChange,
+  toLocalDateKey,
+  weeklyTraining,
+  weekStartKey,
+  type MuscleGroup,
+} from '@gym/shared';
+import {
+  FIRST_WORKOUT_SQL,
+  HISTORY_SINCE_SQL,
+  MUSCLE_SETS_SQL,
+  strengthProgress,
+  type HistorySession,
+  type LiftProgress,
+  type MuscleSetRow,
+} from '../db/repositories/stats';
 import { useLiveQuery } from '../db/useLiveQuery';
-import { getSessionPRCount } from '../services/prEngine';
+import { useHistoryVersion } from '../hooks/useHistoryVersion';
+import { useTodayKey } from '../hooks/useTodayKey';
+import { getSessionPRCounts } from '../services/prEngine';
 import { useUnits } from '../state/settingsStore';
 import { NutritionSummary } from '../components/food/NutritionCharts';
 import { shortDay } from '../components/dates';
+import { BottomSheet } from '../components/BottomSheet';
+import { colors } from '../theme';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKS = 8;
@@ -14,19 +41,23 @@ const CHART_H = 140;
 /** A lift's best set counts as a recent PR for two weeks. */
 const RECENT_PR_MS = 14 * DAY_MS;
 const LIFTS_SHOWN = 5;
+/** Full weeks the muscle averages look back over. */
+const MUSCLE_WEEKS = 4;
 
 /** History → Stats: training volume by week, the last 4 weeks in figures, strength per lift, nutrition. */
 export function StatsView() {
   const units = useUnits();
-  const { data: sessions } = useLiveQuery<HistorySession>(HISTORY_SQL, [], [
+  const todayKey = useTodayKey();
+  // The first Monday the chart shows, at local midnight.
+  const [y, m, d] = addDaysToKey(weekStartKey(todayKey), -7 * WEEKS).split('-').map(Number) as [number, number, number];
+  const { data: sessions } = useLiveQuery<HistorySession>(HISTORY_SINCE_SQL, [new Date(y, m - 1, d).getTime()], [
     'workout_sessions',
     'session_exercises',
     'sets',
     'exercise_definitions',
   ]);
-  const todayKey = toLocalDateKey(new Date());
   const weeks = useMemo(() => weeklyTraining(sessions, todayKey, WEEKS), [sessions, todayKey]);
-  const version = useMemo(() => sessions.map((r) => `${r.sets_done}:${r.volume_kg}`).join(','), [sessions]);
+  const version = useHistoryVersion();
 
   // The last complete week against the four before it.
   const lastWeek = weeks[WEEKS - 1]!;
@@ -48,7 +79,7 @@ export function StatsView() {
   useEffect(() => {
     let live = true;
     const ids = recentIds ? recentIds.split(',') : [];
-    void Promise.all(ids.map(getSessionPRCount)).then((n) => live && setPrCount(n.reduce((s, v) => s + v, 0)));
+    void getSessionPRCounts(ids).then((n) => live && setPrCount(Object.values(n).reduce((s, v) => s + v, 0)));
     return () => {
       live = false;
     };
@@ -57,8 +88,12 @@ export function StatsView() {
   const [lifts, setLifts] = useState<LiftProgress[]>([]);
   const [allLifts, setAllLifts] = useState(false);
   useEffect(() => {
-    void strengthProgress(Date.now() - WEEKS * 7 * DAY_MS).then(setLifts);
-  }, [version]);
+    let live = true;
+    void strengthProgress(Date.now() - WEEKS * 7 * DAY_MS).then((l) => live && setLifts(l));
+    return () => {
+      live = false;
+    };
+  }, [version, todayKey]);
 
   const display = (kg: number) => (units.unit === 'imperial' ? kgToLb(kg) : kg);
   const maxVolume = Math.max(...weeks.map((w) => w.volume_kg));
@@ -173,6 +208,8 @@ export function StatsView() {
         )}
       </View>
 
+      <MuscleSets />
+
       <NutritionSummary />
     </ScrollView>
   );
@@ -185,7 +222,12 @@ function LiftRow({ lift, first }: { lift: LiftProgress; first: boolean }) {
   const deltaText =
     delta === null ? 'New' : Math.abs(delta) < 0.05 ? 'No change' : `${delta > 0 ? '+' : '−'}${units.format(Math.abs(delta))}`;
   return (
-    <View className={`flex-row items-center gap-3 px-4 py-3 ${first ? '' : 'border-t border-surface-elevated'}`}>
+    <Pressable
+      onPress={() => router.push(`/exercise/${lift.exercise_id}`)}
+      className={`min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70 ${first ? '' : 'border-t border-surface-elevated'}`}
+      accessibilityRole="button"
+      accessibilityLabel={`${lift.name}. Open exercise page`}
+    >
       <View className="flex-1 gap-[3px]">
         <View className="flex-row items-center gap-2">
           <Text className="shrink text-base font-medium text-ink" numberOfLines={1}>
@@ -209,9 +251,149 @@ function LiftRow({ lift, first }: { lift: LiftProgress; first: boolean }) {
           {deltaText}
         </Text>
       </View>
+    </Pressable>
+  );
+}
+
+/** Where the weekly bars end: a bit above the "builds muscle" mark. */
+const BAR_MAX_SETS = MUSCLE_SETS_BUILD * 1.4;
+const NO_MARKS: readonly MuscleGroup[] = ['cardio', 'full_body'];
+
+interface MuscleLine {
+  muscle: MuscleGroup;
+  /** Average per full week; null when there is no full week yet. */
+  average: number | null;
+  thisWeek: number;
+}
+
+/** Weekly working sets per main muscle: the last 4 full weeks as an average, and this week so far. */
+function MuscleSets() {
+  const todayKey = useTodayKey();
+  const [info, setInfo] = useState(false);
+  const thisMonday = weekStartKey(todayKey);
+  const [y, m, d] = addDaysToKey(thisMonday, -7 * MUSCLE_WEEKS).split('-').map(Number) as [number, number, number];
+  const { data: rows } = useLiveQuery<MuscleSetRow>(MUSCLE_SETS_SQL, [new Date(y, m - 1, d).getTime()], [
+    'sets',
+    'session_exercises',
+    'workout_sessions',
+    'exercise_definitions',
+  ]);
+  const { data: firstRows } = useLiveQuery<{ at: number | null }>(FIRST_WORKOUT_SQL, [], ['workout_sessions']);
+  const firstAt = firstRows[0]?.at ?? null;
+
+  const { lines, fullWeeks } = useMemo(() => {
+    const weeks = muscleWeeks(rows, todayKey, MUSCLE_WEEKS);
+    // Only weeks that began on or after the first workout ever count, so a new user's average isn't pulled down by
+    // weeks before they started. A week off later on does count.
+    const startWeek = firstAt === null ? MUSCLE_WEEKS : firstFullWeek(toLocalDateKey(new Date(firstAt)), todayKey, MUSCLE_WEEKS);
+    const count = MUSCLE_WEEKS - startWeek;
+    const out: MuscleLine[] = MUSCLE_GROUPS.flatMap((muscle) => {
+      const w = weeks[muscle];
+      if (w.every((v) => v === 0)) return [];
+      const average = count > 0 ? w.slice(startWeek, MUSCLE_WEEKS).reduce((s, v) => s + v, 0) / count : null;
+      return [{ muscle, average, thisWeek: w[MUSCLE_WEEKS]! }];
+    });
+    out.sort((a, b) => (b.average ?? 0) - (a.average ?? 0) || b.thisWeek - a.thisWeek);
+    return { lines: out, fullWeeks: count };
+  }, [rows, todayKey, firstAt]);
+
+  return (
+    <View className="mt-2 gap-2">
+      <View className="flex-row items-center justify-between px-1">
+        <Text className="text-base font-semibold text-ink">Sets per muscle</Text>
+        <Pressable
+          onPress={() => setInfo(true)}
+          hitSlop={10}
+          className="h-11 w-11 items-center justify-center"
+          accessibilityRole="button"
+          accessibilityLabel="Where the marks come from"
+        >
+          <Info size={20} color={colors.muted} />
+        </Pressable>
+      </View>
+      {lines.length === 0 ? (
+        <View className="rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight p-4">
+          <Text className="text-sm text-ink-muted">Tick off some sets to see how much you train each muscle.</Text>
+        </View>
+      ) : (
+        <View className="rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight py-1">
+          <Text className="px-4 pb-1 pt-3 text-xs text-ink-muted">
+            {fullWeeks === 0
+              ? 'Not enough weeks yet. Averages show after your first full week.'
+              : `Average of the last ${fullWeeks === 1 ? 'full week' : `${fullWeeks} full weeks`}. Marks at ${MUSCLE_SETS_MIN} and ${MUSCLE_SETS_BUILD} sets.`}
+          </Text>
+          {lines.map((line, i) => (
+            <MuscleRow key={line.muscle} line={line} first={i === 0} />
+          ))}
+        </View>
+      )}
+      <BottomSheet visible={info} onClose={() => setInfo(false)} className="px-5 pb-8 pt-3">
+        <View className="mb-4 h-1 w-10 self-center rounded-full bg-surface-border" />
+        <Text className="text-xl font-bold text-ink">Sets per muscle</Text>
+        <Text className="mb-3 text-sm text-ink-muted">Main muscle only</Text>
+        <View className="mb-5 gap-3">
+          <Text className="text-sm leading-5 text-ink">
+            About {MUSCLE_SETS_MIN} sets a week is the least that still trains a muscle. Around {MUSCLE_SETS_BUILD} builds it well.
+          </Text>
+          <Text className="text-sm leading-5 text-ink-muted">
+            The numbers come from training research (Iversen 2021; ACSM 2026, as summarised by Physiotutors).
+          </Text>
+          <Text className="text-sm leading-5 text-ink-muted">
+            Only the main muscle of each exercise is counted, so arms and shoulders get more work than shown.
+          </Text>
+        </View>
+        <Pressable
+          onPress={() => setInfo(false)}
+          className="h-12 items-center justify-center rounded-xl bg-surface-elevated active:opacity-70"
+        >
+          <Text className="font-semibold text-ink">Close</Text>
+        </Pressable>
+      </BottomSheet>
     </View>
   );
 }
+
+function MuscleRow({ line, first }: { line: MuscleLine; first: boolean }) {
+  const { muscle, average, thisWeek } = line;
+  const cardio = muscle === 'cardio';
+  const marked = !NO_MARKS.includes(muscle);
+  const unit = (n: number) => (cardio ? 'min' : n === 1 ? 'set' : 'sets');
+  const num = (n: number) => String(cardio ? Math.round(n) : Number(n.toFixed(1)));
+  const mark = (sets: number) => ({ left: `${(sets / BAR_MAX_SETS) * 100}%` as `${number}%` });
+  return (
+    <View className={`gap-2 px-4 py-3 ${first ? '' : 'border-t border-surface-elevated'}`}>
+      <View className="flex-row items-baseline justify-between gap-3">
+        <Text className="shrink text-base font-medium capitalize text-ink" numberOfLines={1}>
+          {muscle.replace('_', ' ')}
+        </Text>
+        <Text className="text-base font-semibold tabular-nums text-ink">
+          {average === null ? (
+            <Text className="text-[13px] font-normal text-ink-muted">Not enough weeks yet</Text>
+          ) : (
+            <>
+              {num(average)} <Text className="text-[13px] font-normal text-ink-muted">{unit(average)} a week</Text>
+            </>
+          )}
+        </Text>
+      </View>
+      {marked && average !== null && (
+        <View className="h-2 rounded-full bg-surface-elevated">
+          <View
+            className={`h-2 rounded-full ${average >= MUSCLE_SETS_MIN ? 'bg-accent' : 'bg-accent-muted'}`}
+            style={{ width: `${Math.min(1, average / BAR_MAX_SETS) * 100}%` }}
+          />
+          {[MUSCLE_SETS_MIN, MUSCLE_SETS_BUILD].map((s) => (
+            <View key={s} className="absolute -top-1 h-4 w-0.5 rounded-full bg-ink-muted" style={mark(s)} />
+          ))}
+        </View>
+      )}
+      <Text className="text-[13px] tabular-nums text-ink-muted">
+        This week so far: {num(thisWeek)} {unit(thisWeek)}
+      </Text>
+    </View>
+  );
+}
+
 
 function Figure({ label, value, unit, divided }: { label: string; value: string; unit?: string; divided?: boolean }) {
   return (

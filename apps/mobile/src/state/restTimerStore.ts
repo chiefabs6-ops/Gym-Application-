@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useReducer } from 'react';
 import { AppState, Vibration } from 'react-native';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { cancelScheduled, dismissRestAlerts, scheduleRestDone } from '../services/notifications';
 import { ensureSoundsLoaded, playCountdownTick, playRestFinished, primeAudioOutput } from '../services/sounds';
+import { askForAlertsOnce, useAlertsAskStore } from './alertsAskStore';
 import { getSettings } from './settingsStore';
 import { initialCueState, nextCue } from '../services/restCues';
 import { kvStorage } from './storage';
@@ -24,6 +25,8 @@ interface RestTimerState {
   pausedRemainingMs: number | null;
   notificationId: string | null;
   start: (seconds: number) => Promise<void>;
+  /** Schedules the end-of-rest alert for a rest that is running without one (alerts were allowed after it started). */
+  rearm: () => Promise<void>;
   adjust: (deltaSeconds: number) => Promise<void>;
   pause: () => Promise<void>;
   resume: () => Promise<void>;
@@ -33,11 +36,14 @@ interface RestTimerState {
 export const useRestTimerStore = create<RestTimerState>()(
   persist(
     (set, get) => {
+      // State changes before anything is awaited, so quick taps (+30s twice, skip then a new rest) build on each other.
       const arm = async (remainingMs: number, totalMs: number) => {
-        await cancelScheduled(get().notificationId);
-        await dismissRestAlerts(); // a new rest: clear the previous "Rest complete" from the shade
+        const oldNotification = get().notificationId;
         const endsAt = Date.now() + remainingMs;
         set({ endsAt, totalMs, pausedRemainingMs: null, notificationId: null });
+        await cancelScheduled(oldNotification);
+        await dismissRestAlerts(); // a new rest: clear the previous "Rest complete" from the shade
+        if (get().endsAt !== endsAt) return;
         const { rest_sound, rest_vibration } = getSettings();
         const notificationId = await scheduleRestDone(remainingMs / 1000, { sound: rest_sound, vibrate: rest_vibration });
         // Guard against a stop()/restart racing the async schedule.
@@ -50,7 +56,15 @@ export const useRestTimerStore = create<RestTimerState>()(
         totalMs: 0,
         pausedRemainingMs: null,
         notificationId: null,
-        start: (seconds) => arm(seconds * 1000, seconds * 1000),
+        start: (seconds) => {
+          void askForAlertsOnce().catch(() => undefined); // the timer never waits for the answer
+          return arm(seconds * 1000, seconds * 1000);
+        },
+
+        rearm: async () => {
+          const { endsAt, totalMs, notificationId } = get();
+          if (endsAt !== null && notificationId === null) await arm(Math.max(0, endsAt - Date.now()), totalMs);
+        },
 
         adjust: async (delta) => {
           const { endsAt, totalMs, pausedRemainingMs } = get();
@@ -67,8 +81,8 @@ export const useRestTimerStore = create<RestTimerState>()(
         pause: async () => {
           const { endsAt, notificationId } = get();
           if (endsAt === null) return;
-          await cancelScheduled(notificationId);
           set({ pausedRemainingMs: Math.max(0, endsAt - Date.now()), endsAt: null, notificationId: null });
+          await cancelScheduled(notificationId);
         },
 
         resume: async () => {
@@ -77,9 +91,10 @@ export const useRestTimerStore = create<RestTimerState>()(
         },
 
         stop: async () => {
-          await cancelScheduled(get().notificationId);
-          await dismissRestAlerts();
+          const { notificationId } = get();
           set({ endsAt: null, pausedRemainingMs: null, notificationId: null, totalMs: 0 });
+          await cancelScheduled(notificationId);
+          await dismissRestAlerts();
         },
       };
     },
@@ -96,22 +111,28 @@ export const useRestTimerStore = create<RestTimerState>()(
   ),
 );
 
+// Alerts allowed while a rest is running: that rest gets its alert too.
+useAlertsAskStore.subscribe((s, prev) => {
+  if (s.grants !== prev.grants) void useRestTimerStore.getState().rearm();
+});
+
 /** Render-side ticker for display only. Recomputes from the wall clock; never accumulates drift. */
 export function useRestTimer(tickMs = 250) {
   const { endsAt, totalMs, pausedRemainingMs } = useRestTimerStore();
-  const [now, setNow] = useState(Date.now());
+  const [, tick] = useReducer((n: number) => n + 1, 0);
 
   useEffect(() => {
     if (endsAt === null) return;
-    const id = setInterval(() => setNow(Date.now()), tickMs);
-    const sub = AppState.addEventListener('change', (s) => s === 'active' && setNow(Date.now()));
+    const id = setInterval(tick, tickMs);
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && tick());
     return () => {
       clearInterval(id);
       sub.remove();
     };
   }, [endsAt, tickMs]);
 
-  const remainingMs = pausedRemainingMs ?? (endsAt === null ? 0 : Math.max(0, endsAt - now));
+  // Read the clock at render: a stored "now" would be stale for the first tick of a new rest.
+  const remainingMs = pausedRemainingMs ?? (endsAt === null ? 0 : Math.max(0, endsAt - Date.now()));
 
   return {
     remainingMs,

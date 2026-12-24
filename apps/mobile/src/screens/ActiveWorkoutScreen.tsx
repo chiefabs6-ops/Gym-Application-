@@ -18,8 +18,11 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { ChevronLeft, ChevronRight, Dumbbell, Flag, ListOrdered, Play, Plus } from 'lucide-react-native';
 import {
   formatRepTarget,
+  isGeneratedRoutine,
   isLinkedWithNext,
   linkWithNext,
+  planDayTitle,
+  repTargetOf,
   supersetLabels,
   supersetMembers,
   unlinkFromNext,
@@ -31,27 +34,34 @@ import { BackupReminder } from '../components/BackupReminder';
 import { BottomSheet } from '../components/BottomSheet';
 import { ExerciseFocusCard, type SessionExerciseView } from '../components/ExerciseFocusCard';
 import { ExerciseSelector } from '../components/ExerciseSelector';
+import { ElapsedClock } from '../components/ElapsedClock';
 import { FinishWorkoutSheet } from '../components/FinishWorkoutSheet';
 import { IntervalRunBanner } from '../components/IntervalRunBanner';
 import { PlanDaySheet } from '../components/PlanDaySheet';
 import { RestTimerBanner } from '../components/RestTimerModal';
+import { RoutinePreviewSheet } from '../components/RoutinePreviewSheet';
+import { SafetyTipsSheet } from '../components/SafetyTipsSheet';
 import { SaveRoutineSheet } from '../components/SaveRoutineSheet';
 import { SetTypeSheet } from '../components/SetTypeSheet';
 import type { SetViewRow } from '../components/SetRow';
 import { WorkoutOverviewSheet } from '../components/WorkoutOverviewSheet';
+import { WorkoutSummary } from '../components/WorkoutSummary';
 import {
   reorderSessionExercise,
   removeSessionExercise,
   replaceSessionExercise,
   setSessionSupersets,
 } from '../db/repositories/workouts';
+import { occurrenceAt } from '../db/matchPrevious';
 import { useLiveQuery } from '../db/useLiveQuery';
 import { useDayRoutines, usePlanCycle, type PlanCycleView } from '../hooks/usePlan';
+import { useTodayKey } from '../hooks/useTodayKey';
 import { namesPreview } from '../db/repositories/stats';
 import { dayAndDate, shortDay, whenText } from '../components/dates';
 import { useIntervalRunStore } from '../state/intervalRunStore';
 import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
 import { useSettingsStore } from '../state/settingsStore';
+import { saveFailed } from '../state/toastStore';
 import { colors } from '../theme';
 import { RoutineEditor } from './RoutineBuilderScreen';
 
@@ -67,14 +77,25 @@ export default function ActiveWorkoutScreen() {
 /* ───────────────────────────── Start screen ───────────────────────────── */
 
 function StartWorkout() {
-  const start = useActiveWorkoutStore((s) => s.start);
+  const startWorkout = useActiveWorkoutStore((s) => s.start);
+  const start = (opts: Parameters<typeof startWorkout>[0]) => startWorkout(opts).catch(saveFailed);
+  useTodayKey(); // the date in the header and "Last … was yesterday" follow the day
   const savePrompt = useActiveWorkoutStore((s) => s.savePrompt);
   const clearSavePrompt = useActiveWorkoutStore((s) => s.clearSavePrompt);
+  const summaryFor = useActiveWorkoutStore((s) => s.summaryFor);
+  const closeSummary = useActiveWorkoutStore((s) => s.closeSummary);
   /** undefined = draft editor closed; null / a day id = open, with that day chosen. */
   const [draftDay, setDraftDay] = useState<string | null | undefined>(undefined);
   const [picking, setPicking] = useState(false);
   /** Day whose routines are offered in the picker sheet. */
   const [chosen, setChosen] = useState<PlanDay | null>(null);
+  /** Routine shown in the preview sheet; the id stays while the sheet slides away. */
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const openPreview = (id: string) => {
+    setPreviewId(id);
+    setPreviewOpen(true);
+  };
   const cycle = usePlanCycle();
   const plan = useSettingsStore((s) => s.training_plan);
   const { data: templates } = useLiveQuery<{
@@ -172,15 +193,19 @@ function StartWorkout() {
       ) : (
         <View className="rounded-[20px] bg-surface-raised border border-surface-border border-t-surface-highlight py-1">
           {templates.map((item, i) => (
-            <Pressable
+            <View
               key={item.id}
-              onPress={() => void start({ templateId: item.id })}
-              className={`min-h-[60px] flex-row items-center gap-3 px-4 py-2 active:bg-surface-elevated ${
+              className={`min-h-[60px] flex-row items-center gap-1 pl-4 pr-2 ${
                 i > 0 ? 'border-t border-surface-elevated' : ''
               }`}
-              accessibilityLabel={`Start ${item.title}`}
             >
-              <View className="flex-1">
+              {/* Two separate buttons (not nested), so a screen reader can reach both. */}
+              <Pressable
+                onPress={() => openPreview(item.id)}
+                className="min-h-[60px] flex-1 justify-center py-2 active:opacity-70"
+                accessibilityRole="button"
+                accessibilityLabel={`Preview ${item.title}`}
+              >
                 <Text className="text-base font-medium text-ink" numberOfLines={1}>
                   {item.title}
                 </Text>
@@ -193,15 +218,31 @@ function StartWorkout() {
                     .filter(Boolean)
                     .join(' · ')}
                 </Text>
-              </View>
-              <View className="h-9 w-9 items-center justify-center rounded-full bg-accent-soft">
-                <Play size={14} color={colors.accent} fill={colors.accent} />
-              </View>
-            </Pressable>
+              </Pressable>
+              <Pressable
+                onPress={() => void start({ templateId: item.id })}
+                className="h-11 w-11 items-center justify-center active:opacity-70"
+                accessibilityRole="button"
+                accessibilityLabel={`Start ${item.title}`}
+              >
+                <View className="h-9 w-9 items-center justify-center rounded-full bg-accent-soft">
+                  <Play size={14} color={colors.accent} fill={colors.accent} />
+                </View>
+              </Pressable>
+            </View>
           ))}
         </View>
       )}
 
+      <RoutinePreviewSheet
+        visible={previewOpen}
+        templateId={previewId}
+        onClose={() => setPreviewOpen(false)}
+        onStart={(templateId) => {
+          setPreviewOpen(false);
+          void start({ templateId });
+        }}
+      />
       <PlanDaySheet visible={picking} days={plan?.days ?? []} onClose={() => setPicking(false)} onPick={setChosen} />
       <DayRoutineSheet
         day={chosen}
@@ -217,7 +258,8 @@ function StartWorkout() {
           setDraftDay(day.id);
         }}
       />
-      <SaveRoutineSheet prompt={savePrompt} onClose={clearSavePrompt} />
+      <WorkoutSummary sessionId={summaryFor} onClose={closeSummary} />
+      <SaveRoutineSheet prompt={summaryFor === null ? savePrompt : null} onClose={clearSavePrompt} />
     </ScrollView>
   );
 }
@@ -240,7 +282,7 @@ function NextDayCard({
   const [picked, setPicked] = useState<string | null>(null);
   const selected = routines.find((r) => r.id === picked) ?? routines[0] ?? null;
   const last = lastAt.get(next.id);
-  const title = /day$/i.test(next.name) ? next.name : `${next.name} day`;
+  const title = planDayTitle(next.name);
   const wide = plan.days.length > 5;
 
   const cells = plan.days.map((d) => {
@@ -332,7 +374,9 @@ function NextDayCard({
           className="h-[52px] flex-row items-center justify-center gap-2 rounded-full bg-accent px-4 active:opacity-80"
         >
           <Plus size={18} color={colors.bg} />
-          <Text className="text-base font-bold text-surface">Build a {next.name} routine</Text>
+          <Text className="text-base font-bold text-surface" numberOfLines={1}>
+            Build a routine for {next.name}
+          </Text>
         </Pressable>
       )}
     </View>
@@ -383,24 +427,12 @@ function DayRoutineSheet({
 
 /* ───────────────────────────── Focus mode ───────────────────────────── */
 
-function useElapsed(startedAt: number | null) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  const s = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
-  const h = Math.floor(s / 3600);
-  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
-  const ss = String(s % 60).padStart(2, '0');
-  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-}
 
 function WorkoutInProgress({ sessionId }: { sessionId: string }) {
   const { startedAt, prHits, currentIndex, setCurrentIndex, addExercise, toggleSetComplete, finish, discard } =
     useActiveWorkoutStore();
   const { width } = useWindowDimensions();
-  const elapsed = useElapsed(startedAt);
+
   const pagerRef = useRef<FlatList<SessionExerciseView>>(null);
   const jumpToNewExercise = useRef(false);
 
@@ -427,11 +459,22 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
   const templateId = sessionRows[0]?.template_id ?? null;
 
   // The routine's rep range per exercise (e.g. "8–12"), shown as the reps target while logging.
-  const { data: templateRows } = useLiveQuery<{ template_exercises: string }>(
-    `SELECT template_exercises FROM workout_templates WHERE id = ?`,
+  const { data: templateRows } = useLiveQuery<{ template_exercises: string; notes: string | null }>(
+    `SELECT template_exercises, notes FROM workout_templates WHERE id = ?`,
     [templateId],
     ['workout_templates'],
   );
+  // The safety tips come up once, before the first workout from a generated plan.
+  const tipsSeen = useSettingsStore((s) => s.plan_tips_seen_at !== null);
+  const showTips = !tipsSeen && isGeneratedRoutine(templateRows[0]?.notes);
+  /** Reps to reach before a heavier weight is suggested, per exercise: one per time it's in the routine. */
+  const repTargets = useMemo(() => {
+    const map = new Map<string, (number | null)[]>();
+    const raw = templateRows[0]?.template_exercises;
+    if (!raw) return map;
+    for (const te of JSON.parse(raw) as TemplateExercise[]) map.set(te.exercise_id, [...(map.get(te.exercise_id) ?? []), repTargetOf(te)]);
+    return map;
+  }, [templateRows]);
   const repRanges = useMemo(() => {
     const map = new Map<string, string>();
     const raw = templateRows[0]?.template_exercises;
@@ -463,9 +506,9 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
     ['session_exercises', 'exercise_definitions'],
   );
   // One query for every set in the session, grouped in memory: avoids a live query per page.
-  const { data: sets } = useLiveQuery<SetViewRow & { tracking_type: TrackingType }>(
+  const { data: sets } = useLiveQuery<SetViewRow & { tracking_type: TrackingType; completed_at: number | null }>(
     `SELECT s.id, s.session_exercise_id, s.order_index, s.set_type, s.weight_kg, s.reps, s.duration_s, s.distance_m,
-            s.is_completed, s.notes, s.rpe, e.tracking_type
+            s.is_completed, s.completed_at, s.notes, s.rpe, e.tracking_type
      FROM sets s JOIN session_exercises se ON se.id = s.session_exercise_id
      JOIN exercise_definitions e ON e.id = se.exercise_id
      WHERE se.session_id = ? AND s.deleted_at IS NULL AND se.deleted_at IS NULL ORDER BY s.order_index`,
@@ -512,6 +555,7 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
   }, [sets]);
 
   const count = exercises.length;
+  const exerciseIds = useMemo(() => exercises.map((e) => e.exercise_id), [exercises]);
   const index = Math.min(currentIndex, Math.max(0, count - 1));
   const current = exercises[index];
   const isLast = index === count - 1;
@@ -584,6 +628,12 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
     [completeSet, toggleSetComplete],
   );
 
+  /** Ends the interval countdown of an exercise that is being removed or swapped (its sets are no longer timed). */
+  const cancelIntervalOf = async (sessionExerciseId: string) => {
+    const { run, cancel } = useIntervalRunStore.getState();
+    if (run?.sessionExerciseId === sessionExerciseId) await cancel();
+  };
+
   const onStartInterval = useCallback(
     (sessionExerciseId: string, setId: string) => void useIntervalRunStore.getState().start(sessionExerciseId, setId),
     [],
@@ -649,7 +699,7 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
           <ListOrdered size={20} color={colors.ink} />
         </Pressable>
         <View className="flex-1">
-          <Text className="font-display text-xl tabular-nums text-ink">{elapsed}</Text>
+          <ElapsedClock startedAt={startedAt} className="font-display text-xl tabular-nums text-ink" />
           <Text className="text-xs text-ink-subtle" numberOfLines={1}>
             {current ? current.name : 'Empty workout'}
           </Text>
@@ -703,6 +753,7 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
               <ExerciseFocusCard
                 exercise={item}
                 index={i}
+                occurrence={occurrenceAt(exerciseIds, i)}
                 supersetLabel={labels[i] ?? null}
                 supersetMembers={labels[i] ? membersOf(i) : []}
                 onJump={goTo}
@@ -710,6 +761,7 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
                 sessionId={sessionId}
                 templateId={templateId}
                 repRange={repRanges.get(item.exercise_id) ?? null}
+                repTarget={repTargets.get(item.exercise_id)?.[occurrenceAt(exerciseIds, i) ?? 0] ?? null}
                 routineAutoNext={routineAutoNext.get(item.exercise_id) ?? null}
                 onStartInterval={onStartInterval}
                 width={width}
@@ -772,7 +824,9 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
         }}
         onRemove={(id) => {
           const removed = exercises.findIndex((e) => e.id === id);
-          void removeSessionExercise(id);
+          void cancelIntervalOf(id)
+            .then(() => removeSessionExercise(id))
+            .catch(saveFailed);
           // Keep the pager on the exercise that was on screen when one before it goes.
           if (removed >= 0 && removed < index) goTo(index - 1, false);
         }}
@@ -800,7 +854,9 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
         // Replacing swaps one exercise; adding takes several at once, in the order they were ticked.
         onSelect={(e) => {
           if (!replacing) return;
-          void replaceSessionExercise(replacing, e.id);
+          void cancelIntervalOf(replacing)
+            .then(() => replaceSessionExercise(replacing, e.id))
+            .catch(saveFailed);
           setReplacing(null);
         }}
         onSelectMany={
@@ -814,20 +870,24 @@ function WorkoutInProgress({ sessionId }: { sessionId: string }) {
               }
         }
       />
+      <SafetyTipsSheet
+        visible={showTips}
+        onClose={() => void useSettingsStore.getState().update({ plan_tips_seen_at: Date.now() }).catch(saveFailed)}
+      />
       <SetTypeSheet set={setTypeTarget} onClose={() => setSetTypeTarget(null)} />
       <FinishWorkoutSheet
         visible={finishOpen}
-        elapsed={elapsed}
+        startedAt={startedAt}
         exerciseCount={count}
         sets={sets}
         onClose={() => setFinishOpen(false)}
         onFinish={(fields) => {
           setFinishOpen(false);
-          void finish(fields);
+          void finish(fields).catch(saveFailed);
         }}
         onDiscard={() => {
           setFinishOpen(false);
-          void discard();
+          void discard().catch(saveFailed);
         }}
       />
     </View>

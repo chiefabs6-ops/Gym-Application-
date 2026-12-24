@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { MEAL_LABELS, parseDecimal, type Meal } from '@gym/shared';
+import { getRecord } from '../../db/mutate';
+import { lastCookedWeight } from '../../db/repositories/recipes';
 import { colors } from '../../theme';
 import { BottomSheet } from '../BottomSheet';
 import { SegmentedControl } from '../SegmentedControl';
+
+/** 1250 -> "1,250" */
+const grams = (g: number) => String(Math.round(g)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 export type RecipeLogChoice = { kind: 'oneoff' | 'batch'; cookedWeightG: number; portionG: number };
 
@@ -13,6 +18,7 @@ export type RecipeLogChoice = { kind: 'oneoff' | 'batch'; cookedWeightG: number;
  */
 export function RecipeLogSheet({
   visible,
+  recipeId,
   recipeName,
   meal,
   error,
@@ -20,6 +26,7 @@ export function RecipeLogSheet({
   onClose,
 }: {
   visible: boolean;
+  recipeId: string | null;
   recipeName: string;
   meal: Meal;
   error: string | null;
@@ -30,6 +37,8 @@ export function RecipeLogSheet({
   const [cooked, setCooked] = useState('');
   const [portion, setPortion] = useState('');
   const [busy, setBusy] = useState(false);
+  const [rawG, setRawG] = useState<number | null>(null);
+  const [lastG, setLastG] = useState<number | null>(null);
   const busyRef = useRef(false); // a double tap must log once
   useEffect(() => {
     if (!visible) return;
@@ -37,7 +46,16 @@ export function RecipeLogSheet({
     setPortion('');
     busyRef.current = false;
     setBusy(false);
-  }, [visible]);
+    setRawG(null);
+    setLastG(null);
+    if (!recipeId) return;
+    let stale = false;
+    void getRecord('recipes', recipeId).then((r) => !stale && r && setRawG(r.ingredients.reduce((s, i) => s + i.grams, 0)));
+    void lastCookedWeight(recipeId).then((g) => !stale && setLastG(g));
+    return () => {
+      stale = true;
+    };
+  }, [visible, recipeId]);
 
   const submit = async (choice: RecipeLogChoice) => {
     if (busyRef.current) return;
@@ -80,6 +98,19 @@ export function RecipeLogSheet({
           <Field row label="Cooked weight (g)" value={cooked} onChange={setCooked} />
           <Field row label={kind === 'batch' ? 'Eating now (g)' : 'Eaten (g)'} value={portion} onChange={setPortion} />
         </View>
+        {rawG !== null && (
+          <View className="-mt-2 flex-row flex-wrap items-center">
+            <Text className="text-xs text-ink-subtle">Raw {grams(rawG)} g</Text>
+            {lastG !== null && (
+              <>
+                <Text className="text-xs text-ink-subtle"> · </Text>
+                <Pressable onPress={() => setCooked(String(Math.round(lastG)))} className="min-h-[44px] justify-center" accessibilityRole="button" accessibilityLabel={`Use last time’s cooked weight, ${grams(lastG)} g`}>
+                  <Text className="text-xs font-semibold text-accent">last time {grams(lastG)} g</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+        )}
         {(tooMuch || error) && <Text className="text-xs text-settype-failure">{tooMuch ? 'You can’t eat more than the cooked weight.' : error}</Text>}
         <Pressable
           disabled={invalid || busy}

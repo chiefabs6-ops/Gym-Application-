@@ -11,6 +11,7 @@ import { saveFailed } from '../state/toastStore';
 import { colors } from '../theme';
 import { ConfirmSheet, type ConfirmRequest } from '../components/ConfirmSheet';
 import { IngredientPickerSheet } from '../components/food/IngredientPickerSheet';
+import { PortionSheet } from '../components/food/PortionSheet';
 import { GlowBackground } from '../components/GlowBackground';
 
 const n0 = (v: number) => String(Math.round(v));
@@ -25,6 +26,7 @@ export default function RecipeEditorScreen() {
   const [name, setName] = useState('');
   const [ingredients, setIngredients] = useState<RecipeIngredient[]>([]);
   const [picking, setPicking] = useState(false);
+  const [editingAt, setEditingAt] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const busy = useRef(false); // a double tap must not save twice
   const loaded = useRef<{ name: string; ingredients: RecipeIngredient[] }>({ name: '', ingredients: [] });
@@ -41,6 +43,7 @@ export default function RecipeEditorScreen() {
   }, [id, isNew]);
 
   const totals = sumNutrients(ingredients.map((i) => scaleNutrients(i.per100, i.grams)));
+  const editing = editingAt !== null ? (ingredients[editingAt] ?? null) : null;
   const rawWeight = ingredients.reduce((s, i) => s + i.grams, 0);
   const invalid = name.trim() === '' || ingredients.length === 0;
 
@@ -102,14 +105,14 @@ export default function RecipeEditorScreen() {
             const n = scaleNutrients(ing.per100, ing.grams);
             return (
               <View key={i} className="flex-row items-center gap-3 border-t border-surface-border px-4 py-3">
-                <View className="flex-1">
+                <Pressable onPress={() => setEditingAt(i)} className="min-h-[44px] flex-1 justify-center active:opacity-70" accessibilityLabel={`Change amount of ${ing.name}`}>
                   <Text className="text-ink" numberOfLines={1}>
                     {ing.name}
                   </Text>
                   <Text className="text-xs text-ink-subtle">
                     {n0(ing.grams)} g · {n0(n.kcal)} kcal · {n0(n.protein_g ?? 0)} g protein
                   </Text>
-                </View>
+                </Pressable>
                 <Pressable onPress={() => setIngredients((list) => list.filter((_, j) => j !== i))} hitSlop={10} accessibilityLabel={`Remove ${ing.name}`}>
                   <Trash2 size={18} color={colors.subtle} />
                 </Pressable>
@@ -139,6 +142,21 @@ export default function RecipeEditorScreen() {
       </KeyboardAwareScrollView>
       <ConfirmSheet request={confirm} onClose={() => setConfirm(null)} />
       <IngredientPickerSheet visible={picking} onPick={(ing) => setIngredients((list) => [...list, ing])} onClose={() => setPicking(false)} />
+      <PortionSheet
+        visible={editingAt !== null}
+        food={editing ? { name: editing.name, per100: editing.per100, servings: [], basis: 'g' } : null}
+        initial={editing ? { serving: { label: 'g', grams: 1 }, servings: editing.grams, meal: 'breakfast' } : undefined}
+        defaultMeal="breakfast"
+        mode="edit"
+        gramsOnly
+        ingredient
+        onSubmit={({ serving, servings }) => {
+          const at = editingAt;
+          const grams = serving.grams * servings;
+          if (at !== null) setIngredients((list) => list.map((ing, j) => (j === at ? { ...ing, grams } : ing)));
+        }}
+        onClose={() => setEditingAt(null)}
+      />
     </SafeAreaView>
   );
 }

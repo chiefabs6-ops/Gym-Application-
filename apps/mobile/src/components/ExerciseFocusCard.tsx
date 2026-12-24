@@ -1,31 +1,38 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
-import { Check, ChevronDown, ChevronUp, Disc3, Flame, NotebookPen, PersonStanding, Plus, Repeat, Timer } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight, ChevronUp, Disc3, Flame, NotebookPen, PersonStanding, Plus, Repeat, Timer } from 'lucide-react-native';
 import {
   REST_SECONDS_MAX,
+  defaultStepKg,
   formatDuration,
   formatSetSummary,
   generateWarmups,
   resolveAutoNext,
   resolveRestSeconds,
+  suggestLoad,
+  suggestionFits,
   type Equipment,
   type UnitSystem,
   type PRKind,
   type TrackingType,
 } from '@gym/shared';
-import { insertWarmupSets, updateSessionExerciseNotes, updateSessionExerciseRest } from '../db/repositories/workouts';
+import { router } from 'expo-router';
+import { applyWorkingWeight, insertWarmupSets, updateSessionExerciseNotes, updateSessionExerciseRest } from '../db/repositories/workouts';
 import { usePlateProfiles, usePlateSheet } from './PlateCalculatorSheet';
 import { ConfirmSheet, type ConfirmRequest } from './ConfirmSheet';
 import { DurationInputSheet } from './DurationInputSheet';
 import { usePreviousPerformance } from '../db/usePreviousPerformance';
-import { matchPrevious } from '../db/matchPrevious';
+import { LAST_NOTE_SQL, matchPrevious } from '../db/matchPrevious';
+import { useLiveQuery } from '../db/useLiveQuery';
 import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
 import { useSettingsStore, useUnits } from '../state/settingsStore';
+import { saveFailed } from '../state/toastStore';
 import { colors } from '../theme';
 import { FormGuideSheet } from './FormGuideSheet';
 import { SetRow, SetTableHeader, type SetViewRow } from './SetRow';
 import { SupersetStrip, type SupersetMember } from './SupersetStrip';
+import { TryHeavierChip } from './TryHeavierChip';
 
 export interface SessionExerciseView {
   id: string;
@@ -47,10 +54,14 @@ interface Props {
   templateId: string | null;
   /** Routine rep range for this exercise, e.g. "8–12" (null when fixed reps / no routine). */
   repRange?: string | null;
+  /** Reps the routine asks for (top of the range): reached in every set, a heavier weight is suggested. */
+  repTarget?: number | null;
   /** Routine's interval "auto-start next set" for this exercise (null = not set / no routine). */
   routineAutoNext?: boolean | null;
   /** This exercise's position, superset label (A1…) and its superset's members (empty when not in one). */
   index: number;
+  /** Which one this is, when the exercise is in the workout more than once (see PreviousQuery.occurrence). */
+  occurrence?: number | null;
   supersetLabel?: string | null;
   supersetMembers?: SupersetMember[];
   onJump?: (index: number) => void;
@@ -68,8 +79,10 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
   sessionId,
   templateId,
   repRange = null,
+  repTarget = null,
   routineAutoNext = null,
   index,
+  occurrence = null,
   supersetLabel = null,
   supersetMembers = [],
   onJump,
@@ -81,7 +94,7 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
 }: Props) {
   const previousSource = useSettingsStore((s) => s.previous_source);
   const units = useUnits();
-  const lastTime = usePreviousPerformance(exercise.exercise_id, sessionId, previousSource, templateId);
+  const lastTime = usePreviousPerformance(exercise.exercise_id, sessionId, previousSource, templateId, occurrence);
   /** previous[i] is last time's set matching sets[i] (warm-ups with warm-ups, others by number). */
   const previous = useMemo(() => matchPrevious(sets, lastTime), [sets, lastTime]);
   const [notesOpen, setNotesOpen] = useState(!!exercise.notes);
@@ -97,7 +110,21 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
     const { notes: text, saved, id } = notesLatest.current;
     if ((text.trim() || null) === saved) return;
     notesLatest.current.saved = text.trim() || null; // avoid saving the same text twice
-    void updateSessionExerciseNotes(id, text);
+    void updateSessionExerciseNotes(id, text).catch(saveFailed);
+  };
+  const { data: lastNotes } = useLiveQuery<{ notes: string }>(
+    LAST_NOTE_SQL,
+    [exercise.exercise_id, sessionId],
+    ['session_exercises', 'workout_sessions'],
+  );
+  const lastNote = lastNotes[0]?.notes.trim();
+  /** Copies last time's note into this workout, where it can be edited. */
+  const keepLastNote = () => {
+    if (!lastNote) return;
+    setNotes(lastNote);
+    setNotesOpen(true);
+    notesLatest.current = { notes: lastNote, saved: lastNote, id: exercise.id };
+    void updateSessionExerciseNotes(exercise.id, lastNote).catch(saveFailed);
   };
   useEffect(() => {
     // Our own autosave echoes back as exactly what we saved: ignore it, so typing isn't overwritten.
@@ -147,6 +174,11 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
   const sessionAutoNext = useActiveWorkoutStore((s) => s.autoNext[exercise.id]);
   const autoNext = resolveAutoNext(settings, { exerciseId: exercise.exercise_id, sessionOverride: sessionAutoNext, routineValue: routineAutoNext });
 
+  const step = settings.exercise_step_kg[exercise.exercise_id] ?? defaultStepKg(exercise.equipment as Equipment, units.unit);
+  const hintClosed = useActiveWorkoutStore((s) => s.loadHintsClosed[exercise.id] === true);
+  const suggestion = suggestLoad({ type: exercise.tracking_type, repTarget, last: lastTime, stepKg: step });
+  const showSuggestion = suggestion !== null && !hintClosed && suggestionFits(suggestion, sets, occurrence === null);
+
   const done = sets.filter((s) => s.is_completed === 1).length;
   // Quick actions: 4 → a 2 × 2 grid (labels like "Auto-next on" need the room), otherwise rows of 3.
   const actionCount =
@@ -157,7 +189,8 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
   const actionBasis = actionCount === 4 ? '48%' : '31%';
   const workingNumbers = (() => {
     let n = 0;
-    return sets.map((s) => (s.set_type === 'warmup' ? 0 : ++n));
+    let warm = 0;
+    return sets.map((s) => (s.set_type === 'warmup' ? ++warm : ++n));
   })();
   const fold = foldSets(sets, exercise.tracking_type, units.unit);
   const [showDone, setShowDone] = useState(false);
@@ -180,13 +213,23 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
           {/* Header */}
           <View className="mb-4 flex-row items-start justify-between gap-3">
             <View className="flex-1">
-              <Text className="font-display text-2xl text-ink">
-                {supersetLabel && <Text className="text-superset">{supersetLabel} </Text>}
-                {exercise.name}
-              </Text>
-              <Text className="mt-0.5 text-sm capitalize text-ink-subtle">
-                {exercise.primary_muscle.replace('_', ' ')} · {exercise.equipment}
-              </Text>
+              <Pressable
+                onPress={() => router.push({ pathname: '/exercise/[id]', params: { id: exercise.exercise_id } })}
+                className="active:opacity-70"
+                accessibilityRole="link"
+                accessibilityLabel={`${exercise.name}. Tap for its records and history`}
+              >
+                <Text className="font-display text-2xl text-ink">
+                  {supersetLabel && <Text className="text-superset">{supersetLabel} </Text>}
+                  {exercise.name}
+                </Text>
+                <View className="mt-0.5 flex-row items-center gap-1">
+                  <Text className="text-sm capitalize text-ink-subtle">
+                    {exercise.primary_muscle.replace('_', ' ')} · {exercise.equipment}
+                  </Text>
+                  <ChevronRight size={14} color={colors.subtle} />
+                </View>
+              </Pressable>
               <View className="mt-1.5 flex-row flex-wrap items-center gap-2">
                 <View className={`rounded-full px-3 py-1 ${done === sets.length && sets.length > 0 ? 'bg-accent-soft' : 'bg-surface-elevated'}`}>
                   <Text className={`text-xs font-bold ${done === sets.length && sets.length > 0 ? 'text-accent' : 'text-ink-muted'}`}>
@@ -199,6 +242,20 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
             <FormButton onPress={() => setGuideOpen(true)} />
           </View>
 
+          {notes.trim() === '' && !!lastNote && (
+            <View className="mb-3 flex-row items-center gap-2 rounded-xl bg-surface-elevated pl-3">
+              <Text className="flex-1 py-2.5 text-sm text-ink-muted" numberOfLines={3}>
+                Last time: {lastNote}
+              </Text>
+              <Pressable
+                onPress={keepLastNote}
+                className="min-h-12 items-center justify-center px-4 active:opacity-70"
+                accessibilityLabel="Keep last time’s note"
+              >
+                <Text className="font-semibold text-accent">Keep</Text>
+              </Pressable>
+            </View>
+          )}
           {notesOpen && (
             <TextInput
               value={notes}
@@ -208,10 +265,22 @@ export const ExerciseFocusCard = memo(function ExerciseFocusCard({
                 notesTimer.current = setTimeout(commitNotes, 800);
               }}
               onEndEditing={commitNotes}
+              maxLength={2000}
               placeholder="Notes for this exercise (seat height, grip, cues…)"
               placeholderTextColor={colors.faint}
               multiline
               className="mb-4 rounded-xl bg-surface-elevated px-3 py-2.5 text-sm text-ink"
+            />
+          )}
+
+          {showSuggestion && (
+            <TryHeavierChip
+              exerciseId={exercise.exercise_id}
+              name={exercise.name}
+              suggestion={suggestion}
+              stepKg={step}
+              onUse={() => void applyWorkingWeight(exercise.id, suggestion.weight_kg).catch(saveFailed)}
+              onClose={() => useActiveWorkoutStore.getState().closeLoadHint(exercise.id)}
             />
           )}
 

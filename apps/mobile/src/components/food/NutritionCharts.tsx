@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Svg, { Circle, Polyline, Rect } from 'react-native-svg';
-import { toLocalDateKey, type Targets } from '@gym/shared';
+import type { Targets } from '@gym/shared';
 import { useLiveQuery } from '../../db/useLiveQuery';
 import { getTargetsForDate } from '../../db/repositories/body';
 import { chartDays, weightVsCalories, type DayTotals } from '../../db/repositories/nutritionStats';
+import { useTodayKey } from '../../hooks/useTodayKey';
 import { useSettingsStore, useUnits } from '../../state/settingsStore';
 import { colors } from '../../theme';
 
@@ -33,7 +34,7 @@ export function NutritionSummary() {
   const [days, setDays] = useState<(DayTotals & { target: Targets | null })[]>([]);
   const [weeks, setWeeks] = useState<{ week_start: string; avg_kcal: number | null; weight_kg: number | null }[]>([]);
   const [showWeight, setShowWeight] = useState(false);
-  const today = toLocalDateKey(new Date());
+  const today = useTodayKey();
 
   useEffect(() => {
     void chartDays(today).then(setDays);

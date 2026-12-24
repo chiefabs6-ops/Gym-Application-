@@ -6,8 +6,16 @@ export const SchedulableTriggerInputTypes = { TIME_INTERVAL: 'timeInterval', DAT
 export const setNotificationHandler = () => undefined;
 export const setNotificationChannelAsync = async () => null;
 export const deleteNotificationChannelAsync = async () => undefined;
-export const getPermissionsAsync = async () => ({ status: 'granted' });
-export const requestPermissionsAsync = async () => ({ status: 'granted' });
+/** What the phone says about alerts, for tests. `requests` counts how often Android's own question was shown. */
+export const permission = { status: 'granted' as 'granted' | 'denied' | 'undetermined', canAskAgain: true, grantOnRequest: true, requests: 0 };
+export const resetPermission = () => Object.assign(permission, { status: 'granted', canAskAgain: true, grantOnRequest: true, requests: 0 });
+export const getPermissionsAsync = async () => ({ status: permission.status, canAskAgain: permission.canAskAgain });
+export const requestPermissionsAsync = async () => {
+  permission.requests++;
+  if (permission.grantOnRequest) permission.status = 'granted';
+  else permission.canAskAgain = false;
+  return { status: permission.status, canAskAgain: permission.canAskAgain };
+};
 let n = 0;
 /** Scheduled (not yet cancelled) notifications, for tests. */
 export const scheduled = new Map<string, unknown>();

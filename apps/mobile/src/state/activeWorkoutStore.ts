@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { afterSetCompleted, resolveRestSeconds, type PRKind } from '@gym/shared';
@@ -10,6 +11,7 @@ import { evaluateCompletedSet, getSessionPRs } from '../services/prEngine';
 import { useIntervalRunStore } from './intervalRunStore';
 import { useRestTimerStore } from './restTimerStore';
 import { getSettings, useSettingsStore } from './settingsStore';
+import { useStopwatchStore } from './stopwatchStore';
 import { kvStorage } from './storage';
 
 /** Set while a session is being created, so a double tap can't start two workouts. */
@@ -36,9 +38,19 @@ interface ActiveWorkoutState {
   /** In-workout auto-start toggle: applies to this workout and is remembered for the exercise. */
   setAutoNext: (sessionExerciseId: string, exerciseId: string, on: boolean) => Promise<void>;
 
+  /** The Workout tab has an unsaved "New workout" with exercises in it: starting another workout would drop it. */
+  draftOpen: boolean;
+  setDraftOpen: (open: boolean) => void;
+
+  /** The workout just finished: the Workout tab shows its summary, and after that "Save as routine?". */
+  summaryFor: string | null;
+  closeSummary: () => void;
   /** Set after finishing a workout that wasn't started from a routine: Workout tab asks "Save as routine?". */
   savePrompt: SavePrompt | null;
   clearSavePrompt: () => void;
+  /** Exercises (session_exercise ids) whose "Try a heavier weight" was closed in this workout. */
+  loadHintsClosed: Record<string, true>;
+  closeLoadHint: (sessionExerciseId: string) => void;
   start: (opts?: workouts.StartOptions) => Promise<void>;
   restore: () => Promise<void>;
   addExercise: (exerciseId: string) => Promise<void>;
@@ -59,7 +71,8 @@ interface ActiveWorkoutState {
   recheckPrHits: () => Promise<void>;
   /** Lock-screen "Complete set": logs the next unticked set (from the exercise on screen). */
   completeNextSet: () => Promise<boolean>;
-  finish: (fields?: { notes?: string | null; rpe?: number | null }) => Promise<void>;
+  /** `end_time`: when the workout really ended ("Forgot to tap Finish?"); left out = now. */
+  finish: (fields?: { notes?: string | null; rpe?: number | null; end_time?: number }) => Promise<void>;
   discard: () => Promise<void>;
 }
 
@@ -72,8 +85,15 @@ export const useActiveWorkoutStore = create<ActiveWorkoutState>()(
       currentIndex: 0,
       autoNext: {},
 
+      draftOpen: false,
+      setDraftOpen: (open) => set({ draftOpen: open }),
+
+      summaryFor: null,
+      closeSummary: () => set({ summaryFor: null }),
       savePrompt: null,
       clearSavePrompt: () => set({ savePrompt: null }),
+      loadHintsClosed: {},
+      closeLoadHint: (sessionExerciseId) => set({ loadHintsClosed: { ...get().loadHintsClosed, [sessionExerciseId]: true } }),
       setCurrentIndex: (index) => set({ currentIndex: Math.max(0, index) }),
 
       setAutoNext: async (sessionExerciseId, exerciseId, on) => {
@@ -86,8 +106,8 @@ export const useActiveWorkoutStore = create<ActiveWorkoutState>()(
         if (get().sessionId || starting) return;
         starting = true;
         try {
-          const sessionId = await workouts.startSession(opts);
-          set({ sessionId, startedAt: Date.now(), prHits: {}, currentIndex: 0, autoNext: {} });
+          const sessionId = await workouts.startSession({ previousSource: getSettings().previous_source, ...opts });
+          set({ sessionId, startedAt: Date.now(), prHits: {}, currentIndex: 0, autoNext: {}, loadHintsClosed: {}, summaryFor: null });
         } finally {
           starting = false;
         }
@@ -186,24 +206,25 @@ export const useActiveWorkoutStore = create<ActiveWorkoutState>()(
         // after a finished one) slides in. Skipped if the user moved or unticked the set in the meantime.
         if (flow.nextIndex !== null) {
           const next = flow.nextIndex;
-          setTimeout(() => {
+          const advance = async () => {
             if (get().sessionId !== sessionId || get().currentIndex !== fromIndex) return;
-            void db
-              .getFirstAsync<{ done: number }>(`SELECT is_completed AS done FROM sets WHERE id = ?`, [setId])
-              .then((r) => {
-                if (r?.done === 1 && get().sessionId === sessionId && get().currentIndex === fromIndex) {
-                  set({ currentIndex: next });
-                }
-              });
-          }, 450);
+            const r = await db.getFirstAsync<{ done: number }>(`SELECT is_completed AS done FROM sets WHERE id = ?`, [setId]);
+            if (r?.done === 1 && get().sessionId === sessionId && get().currentIndex === fromIndex) set({ currentIndex: next });
+          };
+          // In the background (notification button) there is no animation to wait for, and Android holds JS timers.
+          if (AppState.currentState !== 'active') await advance();
+          else setTimeout(() => void advance(), 450);
         }
       },
 
       completeNextSet: async () => {
         const { sessionId, currentIndex } = get();
         if (!sessionId) return false;
-        const next = await workouts.prepareNextSet(sessionId, currentIndex);
+        const next = await workouts.prepareNextSet(sessionId, currentIndex, getSettings().previous_source);
         if (!next) return false;
+        // A stopwatch running on this set: the time it measured is the set's time.
+        const measured = useStopwatchStore.getState().stop(next.setId);
+        if (measured > 0) await workouts.updateSet(next.setId, { duration_s: measured });
         if (next.exerciseIndex !== currentIndex) set({ currentIndex: next.exerciseIndex });
         await get().completeSet(next.setId, next.restSeconds);
         return true;
@@ -217,8 +238,9 @@ export const useActiveWorkoutStore = create<ActiveWorkoutState>()(
         await useIntervalRunStore.getState().cancel();
         await workouts.finishSession(sessionId, fields);
         const savePrompt = await getSavePrompt(sessionId).catch(() => null);
+        // The session goes first: ending the rest first would re-post the workout notification just before it's dismissed.
+        set({ sessionId: null, startedAt: null, prHits: {}, currentIndex: 0, autoNext: {}, savePrompt, summaryFor: sessionId });
         await useRestTimerStore.getState().stop();
-        set({ sessionId: null, startedAt: null, prHits: {}, currentIndex: 0, autoNext: {}, savePrompt });
         // Fresh data worth protecting: back up now if automatic backups are on (never throws).
         void runAutoBackup({ force: true });
       },
@@ -228,8 +250,8 @@ export const useActiveWorkoutStore = create<ActiveWorkoutState>()(
         if (!sessionId) return;
         await useIntervalRunStore.getState().cancel();
         await workouts.discardSession(sessionId);
-        await useRestTimerStore.getState().stop();
         set({ sessionId: null, startedAt: null, prHits: {}, currentIndex: 0, autoNext: {} });
+        await useRestTimerStore.getState().stop();
       },
     }),
     {

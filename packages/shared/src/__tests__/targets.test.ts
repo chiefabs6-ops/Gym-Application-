@@ -55,6 +55,45 @@ describe('targets', () => {
     expect(checkMacroOverrides({ protein_g: 180, carbs_g: 200, fat_g: 70 }, 'male')).toEqual({ ok: true });
   });
 
+  it('always splits calories into macros that add up to them, protein giving way last', () => {
+    const calc = calculateTargets(male, loseHalf, 80, '2026-10-26'); // 2,209 kcal, 160 g protein
+    const ctx = { sex: 'male', weight_kg: 80 } as const;
+    const highProtein = resolveTargets(calc, { protein_g: 500 }, ctx);
+    expect(highProtein).toEqual({ kcal: 2209, protein_g: 500, carbs_g: 0, fat_g: 23 });
+    const highCarbs = resolveTargets(calc, { carbs_g: 500 }, ctx); // no room for fat, protein shrinks
+    expect(highCarbs).toEqual({ kcal: 2209, protein_g: 52, carbs_g: 500, fat_g: 0 });
+    for (const t of [highProtein, highCarbs, resolveTargets(calc, { fat_g: 200 }, ctx), resolveTargets(calc, { carbs_g: 300, fat_g: 100 }, ctx)]) {
+      expect(Math.abs(sumKcal(t) - t.kcal)).toBeLessThanOrEqual(5);
+    }
+  });
+
+  it('lets calories follow when the edited macros no longer fit in them', () => {
+    const calc = calculateTargets(male, loseHalf, 80, '2026-10-26');
+    expect(resolveTargets(calc, { protein_g: 300, carbs_g: 400 }, { sex: 'male', weight_kg: 80 })).toEqual({ kcal: 2800, protein_g: 300, carbs_g: 400, fat_g: 0 });
+  });
+
+  it('rejects edited macros that are over the calorie target, or over the most a target can be', () => {
+    expect(checkMacroOverrides({ protein_g: 300, carbs_g: 400 }, 'male', 2209)).toEqual({ ok: false, kcal: 2800, max: 2209 });
+    expect(checkMacroOverrides({ protein_g: 180, carbs_g: 200 }, 'male', 2209)).toEqual({ ok: true });
+    expect(checkMacroOverrides({ protein_g: 1000, carbs_g: 1000, fat_g: 300 }, 'male', 2209)).toEqual({ ok: false, kcal: 10700, max: 10000 });
+  });
+
+  it('drops only the broken targets when reading settings', () => {
+    const good = { kcal: 2209, protein_g: 160, fat_g: 61, carbs_g: 255 };
+    const nutrition = {
+      profile: male,
+      goal: loseHalf,
+      overrides: { kcal: 99_999, protein_g: 150, carbs_g: 'x' },
+      history: [{ from_date: '2026-10-01', targets: good }, { from_date: 'soon', targets: good }, { from_date: '2026-10-02', targets: { ...good, kcal: 12_000 } }],
+      last_prompt_at: null,
+      weight_at_last_calc: 80,
+    };
+    const n = parseSettings({ nutrition }).nutrition!;
+    expect(Object.keys(n.overrides)).toEqual(['protein_g']);
+    expect(n.history.map((h) => h.from_date)).toEqual(['2026-10-01', '2026-10-02']);
+    expect(parseSettings({ nutrition: { ...nutrition, overrides: null, history: 'x' } }).nutrition).toMatchObject({ overrides: {}, history: [] });
+  });
+
   it('parses missing or broken nutrition settings as null', () => {
     expect(parseSettings({}).nutrition).toBeNull();
     expect(parseSettings({ nutrition: { profile: 'x' } }).nutrition).toBeNull();

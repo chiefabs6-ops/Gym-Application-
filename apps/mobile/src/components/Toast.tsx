@@ -1,7 +1,10 @@
 import { useEffect } from 'react';
 import { Pressable, Text, View } from 'react-native';
+import { usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
 import { useToastStore } from '../state/toastStore';
+import { WORKOUT_BAR_HEIGHT, showWorkoutBar } from './workoutBarText';
 
 const DEFAULT_MS = 5000;
 /** Clears the bottom tab bar. */
@@ -12,6 +15,8 @@ export function Toast() {
   const toast = useToastStore((s) => s.toast);
   const hide = useToastStore((s) => s.hide);
   const insets = useSafeAreaInsets();
+  const pathname = usePathname();
+  const overBar = useActiveWorkoutStore((s) => showWorkoutBar(s.sessionId, pathname));
 
   useEffect(() => {
     if (!toast) return;
@@ -21,7 +26,10 @@ export function Toast() {
 
   if (!toast) return null;
   return (
-    <View pointerEvents="box-none" style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + TAB_BAR_HEIGHT + 8 }}>
+    <View
+      pointerEvents="box-none"
+      style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + TAB_BAR_HEIGHT + (overBar ? WORKOUT_BAR_HEIGHT : 0) + 8 }}
+    >
       <View className="flex-row items-center gap-3 rounded-xl border border-surface-border bg-surface-sheet px-4 py-3">
         <Text className="flex-1 text-sm text-ink" numberOfLines={2}>
           {toast.message}

@@ -7,15 +7,17 @@ import { BottomSheet } from '../BottomSheet';
 
 const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
-/** Month calendar for picking a diary day. */
+/** Month calendar for picking a day. `maxKey`: later days are shown faint and can't be picked. */
 export function DatePickerSheet({
   visible,
   value,
+  maxKey,
   onPick,
   onClose,
 }: {
   visible: boolean;
   value: string;
+  maxKey?: string;
   onPick: (key: string) => void;
   onClose: () => void;
 }) {
@@ -56,21 +58,28 @@ export function DatePickerSheet({
         ))}
       </View>
       <View className="mt-1 flex-row flex-wrap">
-        {cells.map((key, i) => (
+        {cells.map((key, i) => {
+          const tooLate = key !== null && maxKey !== undefined && key > maxKey;
+          return (
           <View key={i} style={{ width: `${100 / 7}%` }} className="items-center py-1">
             {key && (
               <Pressable
+                disabled={tooLate}
+                accessibilityState={{ disabled: tooLate, selected: key === value }}
                 onPress={() => {
                   onPick(key);
                   onClose();
                 }}
                 className={`h-10 w-10 items-center justify-center rounded-full ${key === value ? 'bg-accent' : key === today ? 'border border-accent' : ''}`}
               >
-                <Text className={`tabular-nums ${key === value ? 'font-bold text-surface' : 'text-ink'}`}>{Number(key.slice(8))}</Text>
+                <Text className={`tabular-nums ${key === value ? 'font-bold text-surface' : tooLate ? 'text-ink-faint' : 'text-ink'}`}>
+                  {Number(key.slice(8))}
+                </Text>
               </Pressable>
             )}
           </View>
-        ))}
+          );
+        })}
       </View>
       <Pressable
         onPress={() => {

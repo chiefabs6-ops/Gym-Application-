@@ -53,6 +53,17 @@ describe('buildFoodFromForm', () => {
     expect(buildFoodFromForm(fields({ protein: '120' }))).toMatchObject({ ok: false, errors: { protein: 'More than 100 g per 100 g' } });
   });
 
+  it('allows for label rounding on small servings of pure fat or sugar', () => {
+    const oil = buildFoodFromForm(fields({ basis: 'serving', servingGrams: '13.6', kcal: '124', protein: '0', fat: '14' }));
+    expect(oil.ok).toBe(true);
+    expect(buildFoodFromForm(fields({ basis: 'serving', servingGrams: '13.6', kcal: '124', protein: '0', fat: '16' }))).toMatchObject({ ok: false, errors: { fat: 'More than 100 g per 100 g' } });
+  });
+
+  it('rejects impossible calories (kJ typed as kcal)', () => {
+    expect(buildFoodFromForm(fields({ kcal: '1628' }))).toMatchObject({ ok: false, errors: { kcal: 'Too high: pure fat is 900 kcal per 100 g' } });
+    expect(buildFoodFromForm(fields({ kcal: '900', protein: '0', fat: '100' })).ok).toBe(true);
+  });
+
   it('pre-fills the form from stored values, leaving unknowns blank', () => {
     const f = formFieldsFrom({ name: 'Yogurt', basis: 'ml', per100: { kcal: 57, protein_g: 10, carbs_g: 3.6, fat_g: null, fibre_g: null, sugars_g: null, sat_fat_g: null, salt_g: 0.125 } });
     expect(f).toMatchObject({ name: 'Yogurt', basis: '100ml', kcal: '57', protein: '10', carbs: '3.6', fat: '', salt: '0.13' });

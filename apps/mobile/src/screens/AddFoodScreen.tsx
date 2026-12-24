@@ -3,11 +3,12 @@ import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { PlusCircle, ScanBarcode, Search, X, Zap } from 'lucide-react-native';
-import { MEAL_LABELS, MEALS, toLocalDateKey, type Meal, type Serving } from '@gym/shared';
+import { MEAL_LABELS, MEALS, type Meal, type Serving } from '@gym/shared';
 import { searchLocalFoods, type FoodRef, type LocalFoodHit } from '../db/repositories/builtinFoods';
 import { useLiveQuery } from '../db/useLiveQuery';
 import {
   deleteEntry,
+  findFoodByBarcode,
   frequentFoods,
   lastServing,
   logFood,
@@ -32,6 +33,8 @@ import {
   undoStartBatch,
   type Leftover,
 } from '../db/repositories/recipes';
+import { useLogDate } from '../hooks/useLogDate';
+import { useTodayKey } from '../hooks/useTodayKey';
 import { searchProducts, type OffProduct } from '../services/openFoodFacts';
 import { useFoodFormDraftStore } from '../state/foodFormDraftStore';
 import { saveFailed, showToast } from '../state/toastStore';
@@ -45,6 +48,7 @@ import { RecipeLogSheet, type RecipeLogChoice } from '../components/food/RecipeL
 import { GlowBackground } from '../components/GlowBackground';
 
 const ONLINE_DELAY_MS = 1000;
+const MY_RECIPES_SHOWN = 5;
 const n0 = (v: number | null) => (v === null ? '–' : String(Math.round(v)));
 const isMeal = (m: unknown): m is Meal => typeof m === 'string' && (MEALS as readonly string[]).includes(m);
 
@@ -56,7 +60,8 @@ type Portion =
 export default function AddFoodScreen() {
   const params = useLocalSearchParams<{ meal?: string; date?: string }>();
   const [meal, setMeal] = useState<Meal>(isMeal(params.meal) ? params.meal : 'breakfast');
-  const date = typeof params.date === 'string' ? params.date : toLocalDateKey(new Date());
+  const date = useLogDate(params.date);
+  const today = useTodayKey();
 
   const [query, setQuery] = useState('');
   const [local, setLocal] = useState<LocalFoodHit[]>([]);
@@ -66,6 +71,7 @@ export default function AddFoodScreen() {
   const [frequent, setFrequent] = useState<RecentFood[]>([]);
   const [saved, setSaved] = useState<SavedMealSummary[]>([]);
   const [leftovers, setLeftovers] = useState<Leftover[]>([]);
+  const [myRecipes, setMyRecipes] = useState<{ id: string; name: string }[]>([]);
   const [portion, setPortion] = useState<Portion | null>(null);
   const [quick, setQuick] = useState(false);
   const [recipe, setRecipe] = useState<{ id: string; name: string } | null>(null);
@@ -95,12 +101,26 @@ export default function AddFoodScreen() {
   const addedProtein = addedNow.reduce((s, e) => s + (e.protein_g ?? 0), 0);
 
   const refreshLists = useCallback(() => {
-    void recentFoods(meal, date).then(setRecent);
-    void frequentFoods(date).then(setFrequent);
+    // "Recent" means recent now, also when filling in an older day.
+    const upTo = date > today ? date : today;
+    void recentFoods(meal, upTo).then(setRecent);
+    void frequentFoods(upTo).then(setFrequent);
     void savedMeals().then(setSaved);
     void openBatches().then(setLeftovers);
-  }, [meal, date]);
+    void searchRecipes('').then(setMyRecipes);
+  }, [meal, date, today]);
   useFocusEffect(refreshLists);
+
+  const searchPhone = useCallback((q: string) => {
+    void searchLocalFoods(q).then((hits) => latestQuery.current === q && setLocal(hits));
+    void searchRecipes(q).then((hits) => latestQuery.current === q && setRecipes(hits));
+  }, []);
+  // Back from creating or scanning a food: it should be in the results already on screen.
+  useFocusEffect(
+    useCallback(() => {
+      if (latestQuery.current !== '') searchPhone(latestQuery.current);
+    }, [searchPhone]),
+  );
 
   // Local results on every keystroke; Open Food Facts after a 1-second pause or on submit (spec §5.2).
   useEffect(() => {
@@ -113,13 +133,12 @@ export default function AddFoodScreen() {
       setRecipes([]);
       return;
     }
-    void searchLocalFoods(q).then(setLocal);
-    void searchRecipes(q).then(setRecipes);
+    searchPhone(q);
     if (q.length >= 2) onlineTimer.current = setTimeout(() => void runOnline(q), ONLINE_DELAY_MS);
     return () => {
       if (onlineTimer.current) clearTimeout(onlineTimer.current);
     };
-  }, [query]);
+  }, [query]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const runOnline = async (q: string) => {
     if (onlineTimer.current) clearTimeout(onlineTimer.current); // search pressed while the debounce is pending
@@ -133,7 +152,7 @@ export default function AddFoodScreen() {
   /** Toast with Undo. Batch portions undo through deleteBatchEntry so a finished batch reopens. */
   const added = (name: string, ids: string[], remove: (id: string) => Promise<void> = deleteEntry) => {
     refreshLists();
-    showToast({ message: `Added ${name}`, actionLabel: 'Undo', onAction: () => void Promise.all(ids.map(remove)).then(refreshLists) });
+    showToast({ message: `Added ${name}`, actionLabel: 'Undo', onAction: () => void Promise.all(ids.map(remove)).then(refreshLists).catch(saveFailed) });
   };
 
   const quickLog = async (ref: LocalFoodHit['ref'], name: string, per100: LocalFoodHit['per100'], servings: Serving[], basis: 'g' | 'ml') => {
@@ -143,12 +162,25 @@ export default function AddFoodScreen() {
     added(name, [id]);
   };
 
-  const openOnline = (p: OffProduct) => {
+  const openOnline = async (p: OffProduct) => {
+    // Saved before (scanned, or picked here): log that one, don't make a second copy.
+    const mine = p.barcode ? await findFoodByBarcode(p.barcode) : null;
+    if (mine) {
+      const ref: FoodRef = { kind: 'food', id: mine.id };
+      const last = await lastServing(ref);
+      const hit = { ref, name: mine.name, brand: mine.brand, per100: mine, servings: mine.servings, basis: mine.basis };
+      return setPortion({ kind: 'food', hit, initial: last ?? undefined });
+    }
     useFoodFormDraftStore.getState().set(
       { name: p.name, brand: p.brand, barcode: p.barcode || null, basis: p.basis, per100: p.per100, kcalKnown: p.kcalKnown, servings: p.serving ? [p.serving] : [], source: 'open_food_facts' },
       { meal, date },
     );
     router.push({ pathname: '/food/edit', params: { mode: 'check' } });
+  };
+
+  const openRecipe = (r: { id: string; name: string }) => {
+    setRecipeError(null);
+    setRecipe(r);
   };
 
   const logRecipe = async (choice: RecipeLogChoice) => {
@@ -242,7 +274,7 @@ export default function AddFoodScreen() {
             ))}
             {recent.length > 0 && <SectionTitle title={`Recent at ${MEAL_LABELS[meal].toLowerCase()}`} />}
             {recent.map((r) => (
-              <RecentRow key={`${r.ref.kind}:${r.ref.id}`} food={r} added={isAdded(r.ref)} onAdd={() => void logRecent(r).then((id) => added(r.name, [id])).catch(saveFailed)} onPress={() => void openRecent(r)} />
+              <RecentRow key={`${r.ref.kind}:${r.ref.id}`} food={r} added={isAdded(r.ref)} onAdd={() => void logRecent(r).catch(saveFailed)} onPress={() => void openRecent(r)} />
             ))}
             {saved.length > 0 && <SectionTitle title="Saved meals" />}
             {saved.map((m) => (
@@ -254,11 +286,18 @@ export default function AddFoodScreen() {
                 onAdd={() => void logSavedMeal(m.id, meal, date).then((ids) => added(m.name, ids)).catch(saveFailed)}
               />
             ))}
+            {myRecipes.length > 0 && <SectionTitle title="My recipes" />}
+            {myRecipes.slice(0, MY_RECIPES_SHOWN).map((r) => (
+              <FoodSearchRow key={`recipe-${r.id}`} title={r.name} detail="Recipe · one-off or batch" onPress={() => openRecipe(r)} />
+            ))}
+            {myRecipes.length > MY_RECIPES_SHOWN && (
+              <FoodSearchRow title="All recipes" detail={`${myRecipes.length} recipes`} onPress={() => router.push({ pathname: '/food/my-foods', params: { tab: 'recipes' } })} />
+            )}
             {frequent.length > 0 && <SectionTitle title="Frequent" />}
             {frequent.map((r) => (
-              <RecentRow key={`f-${r.ref.kind}:${r.ref.id}`} food={r} added={isAdded(r.ref)} onAdd={() => void logRecent(r).then((id) => added(r.name, [id])).catch(saveFailed)} onPress={() => void openRecent(r)} />
+              <RecentRow key={`f-${r.ref.kind}:${r.ref.id}`} food={r} added={isAdded(r.ref)} onAdd={() => void logRecent(r).catch(saveFailed)} onPress={() => void openRecent(r)} />
             ))}
-            {leftovers.length + recent.length + saved.length + frequent.length === 0 && (
+            {leftovers.length + recent.length + saved.length + myRecipes.length + frequent.length === 0 && (
               <Text className="px-4 pt-6 text-center text-ink-subtle">Search for a food to get started.</Text>
             )}
           </>
@@ -272,10 +311,7 @@ export default function AddFoodScreen() {
                 key={r.id}
                 title={r.name}
                 detail="Recipe · one-off or batch"
-                onPress={() => {
-                  setRecipeError(null);
-                  setRecipe(r);
-                }}
+                onPress={() => openRecipe(r)}
               />
             ))}
             {local.length > 0 && <SectionTitle title="Foods" />}
@@ -300,7 +336,7 @@ export default function AddFoodScreen() {
                   key={`${p.barcode}-${i}`}
                   title={p.brand ? `${p.name} (${p.brand})` : p.name}
                   detail={p.complete ? `${n0(p.per100.kcal)} kcal · ${n0(p.per100.protein_g)} g protein per 100 ${p.basis}` : 'Incomplete — check the details'}
-                  onPress={() => openOnline(p)}
+                  onPress={() => void openOnline(p).catch(saveFailed)}
                 />
               ))}
           </>
@@ -362,15 +398,17 @@ export default function AddFoodScreen() {
         onClose={() => setQuick(false)}
       />
 
-      <RecipeLogSheet visible={recipe !== null} recipeName={recipe?.name ?? ''} meal={meal} error={recipeError} onSubmit={logRecipe} onClose={() => setRecipe(null)} />
+      <RecipeLogSheet visible={recipe !== null} recipeId={recipe?.id ?? null} recipeName={recipe?.name ?? ''} meal={meal} error={recipeError} onSubmit={logRecipe} onClose={() => setRecipe(null)} />
 
       <ConfirmSheet request={confirm} onClose={() => setConfirm(null)} />
     </SafeAreaView>
   );
 
-  async function logRecent(r: RecentFood): Promise<string> {
+  /** Logs the food as it is now (name and values), in the amount used last time. */
+  async function logRecent(r: RecentFood): Promise<void> {
     const hit = await recentFoodHit(r);
-    return logFood({ ref: r.ref, name: r.name, per100: hit.per100, serving: r.serving, servings: r.servings, meal, localDate: date });
+    const id = await logFood({ ref: r.ref, name: hit.name, per100: hit.per100, serving: r.serving, servings: r.servings, meal, localDate: date });
+    added(hit.name, [id]);
   }
 
   async function openRecent(r: RecentFood) {

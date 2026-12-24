@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { RELEASES_LATEST_URL, checkForUpdate, compareVersions, parseLatestRelease } from '../src/services/appUpdate';
+import { NOTES_MAX_CHARS, RELEASES_LATEST_URL, checkForUpdate, cleanReleaseNotes, compareVersions, parseLatestRelease } from '../src/services/appUpdate';
 
 const release = (over: Record<string, unknown> = {}) => ({
   tag_name: 'v0.3.2',
@@ -34,7 +34,12 @@ describe('parseLatestRelease', () => {
       apkUrl: 'https://github.com/chiefabs6-ops/Gym-Application-/releases/download/v0.3.2/gym-log.apk',
       title: 'Gym Log 0.3.2',
       sizeBytes: 1234,
+      notes: null,
     });
+  });
+  it('cleans the release text into notes', () => {
+    const body = '## What’s new\r\n\r\n- **Faster** history\r\n* Fixes [the bug](https://evil.example/x)\r\n\r\n<b>Thanks</b> `all`';
+    expect(parseLatestRelease(release({ body }))!.notes).toBe('What’s new\n\n• Faster history\n• Fixes the bug\n\nThanks all');
   });
   it('rejects releases without the APK, drafts, prereleases, odd tags and non-GitHub links', () => {
     expect(parseLatestRelease(release({ assets: [] }))).toBeNull();
@@ -43,6 +48,32 @@ describe('parseLatestRelease', () => {
     expect(parseLatestRelease(release({ tag_name: 'latest' }))).toBeNull();
     expect(parseLatestRelease(release({ assets: [{ name: 'gym-log.apk', browser_download_url: 'https://evil.example/a.apk' }] }))).toBeNull();
     expect(parseLatestRelease(null)).toBeNull();
+  });
+});
+
+describe('cleanReleaseNotes', () => {
+  it('removes headings, bullets, emphasis, html and links but keeps the words', () => {
+    const out = cleanReleaseNotes('# Title\n> quoted\n![logo](https://x/y.png)\n__bold__ and *italic* and `code`\n<a href="https://x">link</a>');
+    expect(out).toBe('Title\nquoted\nlogo\nbold and italic and code\nlink');
+    expect(out).not.toMatch(/[#*_`<>[\]()]|https?:/);
+  });
+  it('gives null for an empty, blank or missing body', () => {
+    expect(cleanReleaseNotes('')).toBeNull();
+    expect(cleanReleaseNotes('  \n ## \n')).toBeNull();
+    expect(cleanReleaseNotes(null)).toBeNull();
+    expect(cleanReleaseNotes(42)).toBeNull();
+  });
+  it('cuts long text at a word with an ellipsis, within 800 characters', () => {
+    const out = cleanReleaseNotes('word '.repeat(400))!;
+    expect(out.length).toBeLessThanOrEqual(NOTES_MAX_CHARS);
+    expect(out.endsWith('word…')).toBe(true);
+    expect(cleanReleaseNotes('a'.repeat(900))!.length).toBe(NOTES_MAX_CHARS);
+  });
+  it('drops bare links, but keeps "<" and ">" in normal text', () => {
+    expect(cleanReleaseNotes('Notes: https://x.y/z\nWeight < 5 and > 3')).toBe('Notes:\nWeight < 5 and > 3');
+  });
+  it('leaves short text alone', () => {
+    expect(cleanReleaseNotes('Fixed the timer.')).toBe('Fixed the timer.');
   });
 });
 

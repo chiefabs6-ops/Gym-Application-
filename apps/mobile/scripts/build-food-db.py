@@ -23,6 +23,7 @@ Usage: python apps/mobile/scripts/build-food-db.py
 import csv
 import datetime
 import glob
+import hashlib
 import json
 import os
 import re
@@ -179,8 +180,9 @@ def load_usda(sub, keep_type):
             continue
         fibre = n.get('1079')
         carbs = n.get('1005')
-        if carbs is not None and fibre is not None:
-            carbs = max(0.0, carbs - fibre)  # CoFID basis: available carbohydrate excludes fibre
+        if carbs is not None:
+            # CoFID basis: available carbohydrate excludes fibre. USDA's by-difference value can be slightly negative.
+            carbs = max(0.0, carbs - (fibre or 0.0))
         na = n.get('1093')
         sugars = n.get('2000', n.get('1063'))
         seen, servings = set(), []
@@ -216,7 +218,16 @@ def jaccard(a, b):
     return len(a & b) / len(a | b) if a and b else 0.0
 
 
+def current_matches():
+    """USDA id -> hidden_by of the list built last time."""
+    if not os.path.exists(OUT):
+        return {}
+    with open(OUT, encoding='utf-8') as fh:
+        return {f['id']: f['hidden_by'] for f in json.load(fh)['foods'] if f.get('hidden_by')}
+
+
 def main():
+    previous = current_matches()
     cofid = load_cofid()
     usda = load_usda('sr', 'sr_legacy_food') + load_usda('fnd', 'foundation_food')
     overrides = load_overrides()
@@ -235,11 +246,13 @@ def main():
             report.append([uid, f['name'], 'skip (override)', '', ''])
             continue
         tk = tokens(f['name'])
-        best, score = None, 0.0
-        for c in {id(c): c for t in tk for c in index.get(t, [])}.values():
+        # Equally good matches: keep the one in the current list, else the lowest id, so every run builds the same list.
+        best, score, rank = None, 0.0, (0.0, False)
+        for c in sorted({c['id']: c for t in tk for c in index.get(t, [])}.values(), key=lambda c: c['id']):
             s = jaccard(tk, tokens(c['name']))
-            if s > score:
-                best, score = c, s
+            r = (s, previous.get(f['id']) == c['id'])
+            if s > 0 and r > rank:
+                best, score, rank = c, s, r
         if action != 'keep' and best is not None and score >= DUPLICATE_SIMILARITY:
             dropped += 1
             report.append([uid, f['name'], f'{score:.2f}', best['id'], best['name']])
@@ -258,7 +271,9 @@ def main():
         if f['hidden_by'] is None:
             del f['hidden_by']  # absent = not hidden (keeps the bundled file small)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    version = datetime.date.today().strftime('%Y%m%d')
+    # Date for people, content hash so two different lists built on one day never share a version.
+    digest = hashlib.sha256(json.dumps(foods, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()[:8]
+    version = f'{datetime.date.today():%Y%m%d}-{digest}'
     with open(OUT, 'w', encoding='utf-8') as fh:
         json.dump({'version': version, 'foods': foods}, fh, ensure_ascii=False, separators=(',', ':'))
     # Tiny version file: the app checks it at startup and only loads the big list when it changed.

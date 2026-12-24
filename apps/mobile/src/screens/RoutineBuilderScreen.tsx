@@ -18,12 +18,16 @@ import {
   X,
 } from 'lucide-react-native';
 import {
+  MAX_ROUTINE_NOTE,
   REST_SECONDS_MAX,
   TRACKING_FIELDS,
   expandTemplateSets,
   isLinkedWithNext,
   linkWithNext,
   normalizeGroups,
+  planDayTitle,
+  resolveAutoNext,
+  resolveRestSeconds,
   supersetLabels,
   unlinkFromNext,
   formatDuration,
@@ -40,6 +44,7 @@ import {
 } from '@gym/shared';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { ConfirmSheet, type ConfirmRequest } from '../components/ConfirmSheet';
+import { ChoiceSheet } from '../components/food/ChoiceSheet';
 import { DurationInputSheet } from '../components/DurationInputSheet';
 import { ExerciseSelector } from '../components/ExerciseSelector';
 import { FolderSheet } from '../components/FolderSheet';
@@ -47,7 +52,7 @@ import { PlanDayPicker } from '../components/PlanDayPicker';
 import { SET_TYPE_STYLE } from '../components/SetRow';
 import { DragHandle, useDragReorder } from '../components/DragReorder';
 import { ToggleRow } from '../components/SettingsControls';
-import { WorkoutConflictSheet } from '../components/WorkoutConflictSheet';
+import { draftLossRequest, WorkoutConflictSheet } from '../components/WorkoutConflictSheet';
 import { db } from '../db/client';
 import { getRecord } from '../db/mutate';
 import {
@@ -84,13 +89,18 @@ function useFieldValidity(bad: boolean) {
   }, [bad, id]);
 }
 
-/** Editor row: the stored template exercise + display name + whether the typed reps text is invalid. */
-type DraftItem = TemplateExercise & { name: string; tracking_type: TrackingType; repsError?: boolean };
+/**
+ * Editor row: the stored template exercise + display name + whether the typed reps text is invalid.
+ * `uid` identifies the row while editing (it isn't saved), so typed text stays with its exercise when rows move.
+ */
+type DraftItem = TemplateExercise & { uid: number; name: string; tracking_type: TrackingType; repsError?: boolean };
+let nextUid = 0;
 /** null = closed, 'new' = create, otherwise the id of the routine being edited. */
 type EditorTarget = null | 'new' | string;
 
 export default function RoutineBuilderScreen() {
   const [editing, setEditing] = useState<EditorTarget>(null);
+  const [choosing, setChoosing] = useState(false);
   return (
     <SafeAreaView className="flex-1" edges={['top']}>
       {editing ? (
@@ -101,8 +111,17 @@ export default function RoutineBuilderScreen() {
           onOpen={setEditing}
         />
       ) : (
-        <RoutineList onNew={() => setEditing('new')} onEdit={setEditing} />
+        <RoutineList onNew={() => setChoosing(true)} onEdit={setEditing} />
       )}
+      <ChoiceSheet
+        visible={choosing}
+        title="New"
+        onClose={() => setChoosing(false)}
+        choices={[
+          { label: 'Build a routine', tone: 'primary', onPress: () => setEditing('new') },
+          { label: 'Generate a plan', onPress: () => router.push('/plan/generate') },
+        ]}
+      />
     </SafeAreaView>
   );
 }
@@ -128,6 +147,7 @@ function RoutineList({ onNew, onEdit }: { onNew: () => void; onEdit: (id: string
   const [conflict, setConflict] = useState<{ id: string; title: string } | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const plan = useSettingsStore((s) => s.training_plan);
   const { data } = useLiveQuery<RoutineRow>(
     `SELECT t.id, t.title, t.folder, t.plan_day_id, json_array_length(t.template_exercises) AS n,
@@ -139,7 +159,10 @@ function RoutineList({ onNew, onEdit }: { onNew: () => void; onEdit: (id: string
     [],
     ['workout_templates', 'workout_sessions', 'exercise_definitions'],
   );
-  const dayName = (id: string | null) => plan?.days.find((d) => d.id === id)?.name ?? null;
+  const dayTitle = (id: string | null) => {
+    const day = plan?.days.find((d) => d.id === id);
+    return day ? planDayTitle(day.name) : null;
+  };
   const folderCount = new Set(data.map((r) => r.folder).filter(Boolean)).size;
 
   // Folders A→Z, then routines without a folder. With no folders at all, one headerless section.
@@ -165,13 +188,15 @@ function RoutineList({ onNew, onEdit }: { onNew: () => void; onEdit: (id: string
       return next;
     });
 
-  const launch = async (templateId: string) => {
-    await start({ templateId });
-    router.navigate('/');
-  };
+  const launch = (templateId: string) =>
+    start({ templateId })
+      .then(() => router.navigate('/'))
+      .catch(saveFailed);
 
   const startRoutine = (routine: { id: string; title: string }) => {
     if (activeSession) setConflict(routine);
+    else if (useActiveWorkoutStore.getState().draftOpen)
+      setConfirm(draftLossRequest(routine.title, () => void launch(routine.id)));
     else void launch(routine.id);
   };
 
@@ -255,7 +280,7 @@ function RoutineList({ onNew, onEdit }: { onNew: () => void; onEdit: (id: string
                 )}
                 <Text className="text-[13px] text-ink-subtle" numberOfLines={1}>
                   {[
-                    dayName(item.plan_day_id) && `${dayName(item.plan_day_id)} day`,
+                    dayTitle(item.plan_day_id),
                     `${item.n} exercise${item.n === 1 ? '' : 's'}`,
                     item.last_used ? shortDay(item.last_used) : 'Not done yet',
                   ]
@@ -283,9 +308,10 @@ function RoutineList({ onNew, onEdit }: { onNew: () => void; onEdit: (id: string
         onSave={(name) => {
           const from = renaming;
           setRenaming(null);
-          if (from !== null && name !== from) void renameFolder(from, name);
+          if (from !== null && name !== from) void renameFolder(from, name).catch(saveFailed);
         }}
       />
+      <ConfirmSheet request={confirm} onClose={() => setConfirm(null)} />
       <WorkoutConflictSheet
         routineTitle={conflict?.title ?? null}
         startedAt={startedAt}
@@ -297,7 +323,7 @@ function RoutineList({ onNew, onEdit }: { onNew: () => void; onEdit: (id: string
         onDiscardAndStart={() => {
           const target = conflict;
           setConflict(null);
-          if (target) void discard().then(() => launch(target.id));
+          if (target) void discard().then(() => launch(target.id)).catch(saveFailed);
         }}
       />
     </View>
@@ -313,6 +339,7 @@ interface Draft {
   notes: string | null;
   folder: string | null;
   plan_day_id: string | null;
+  keep_numbers: boolean;
   items: DraftItem[];
 }
 
@@ -327,15 +354,17 @@ async function loadRoutine(id: string): Promise<Draft | null> {
     .sort((a, b) => a.order_index - b.order_index)
     .map((te) => ({
       ...te,
+      uid: nextUid++,
       name: byId.get(te.exercise_id)?.name ?? 'Unknown exercise',
       tracking_type: byId.get(te.exercise_id)?.tracking_type ?? ('weight_reps' as const),
     }));
-  return { title: t.title, notes: t.notes, folder: t.folder, plan_day_id: t.plan_day_id, items };
+  return { title: t.title, notes: t.notes, folder: t.folder, plan_day_id: t.plan_day_id, keep_numbers: t.keep_numbers, items };
 }
 
 const toTemplateExercises = (items: DraftItem[]): TemplateExercise[] =>
-  items.map(({ name: _name, tracking_type: _type, repsError: _err, ...te }, i) => ({
+  items.map(({ uid: _uid, name: _name, tracking_type: _type, repsError: _err, ...te }, i) => ({
     ...te,
+    notes: te.notes?.trim() || null,
     order_index: i,
     target_sets: te.sets ? te.sets.length : te.target_sets,
   }));
@@ -360,12 +389,27 @@ export function RoutineEditor({
   const isDraft = mode === 'draft';
   const start = useActiveWorkoutStore((s) => s.start);
   const defaultRest = useSettingsStore((s) => s.default_rest_seconds);
+  const warmupRest = useSettingsStore((s) => s.warmup_rest_seconds);
+  const exerciseRest = useSettingsStore((s) => s.exercise_rest);
+  const exerciseAutoNext = useSettingsStore((s) => s.exercise_auto_next);
+  /** What the workout will use when the routine leaves it open: the exercise's remembered value, else the default. */
+  const restOf = (it: DraftItem) =>
+    resolveRestSeconds(
+      { default_rest_seconds: defaultRest, warmup_rest_seconds: warmupRest, exercise_rest: exerciseRest },
+      { exerciseId: it.exercise_id, sessionRest: it.rest_seconds, isWarmup: false },
+    );
+  const autoNextOf = (it: DraftItem) =>
+    resolveAutoNext(
+      { exercise_auto_next: exerciseAutoNext },
+      { exerciseId: it.exercise_id, sessionOverride: undefined, routineValue: it.auto_next },
+    );
   const [loaded, setLoaded] = useState(templateId === null);
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState<string | null>(null);
   const [folder, setFolder] = useState<string | null>(null);
   const [planDayId, setPlanDayId] = useState<string | null>(initialPlanDayId);
   const [folders, setFolders] = useState<string[]>([]);
+  const [keepNumbers, setKeepNumbers] = useState(false);
   const [items, setItems] = useState<DraftItem[]>([]);
   const [initial, setInitial] = useState('');
   const [selectorOpen, setSelectorOpen] = useState(false);
@@ -376,7 +420,7 @@ export function RoutineEditor({
   useEffect(() => {
     void listFolders().then(setFolders);
     if (!templateId) {
-      setInitial(JSON.stringify({ title: '', folder: null, planDayId: initialPlanDayId, items: [] }));
+      setInitial(JSON.stringify({ title: '', folder: null, planDayId: initialPlanDayId, keepNumbers: false, items: [] }));
       return;
     }
     void loadRoutine(templateId).then((r) => {
@@ -385,11 +429,23 @@ export function RoutineEditor({
       setNotes(r.notes);
       setFolder(r.folder);
       setPlanDayId(r.plan_day_id);
+      setKeepNumbers(r.keep_numbers);
       setItems(r.items);
-      setInitial(JSON.stringify({ title: r.title, folder: r.folder, planDayId: r.plan_day_id, items: r.items }));
+      setInitial(
+        JSON.stringify({ title: r.title, folder: r.folder, planDayId: r.plan_day_id, keepNumbers: r.keep_numbers, items: r.items }),
+      );
       setLoaded(true);
     });
   }, [templateId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Lets the Routines tab and History ask before starting a workout that would drop this draft.
+  const draftHasItems = isDraft && items.length > 0;
+  useEffect(() => {
+    if (!draftHasItems) return;
+    const { setDraftOpen } = useActiveWorkoutStore.getState();
+    setDraftOpen(true);
+    return () => setDraftOpen(false);
+  }, [draftHasItems]);
 
   const groups = items.map((it) => it.superset_group);
   const labels = supersetLabels(groups);
@@ -400,8 +456,8 @@ export function RoutineEditor({
   };
 
   const dirty = useMemo(
-    () => JSON.stringify({ title, folder, planDayId, items }) !== initial,
-    [title, folder, planDayId, items, initial],
+    () => JSON.stringify({ title, folder, planDayId, keepNumbers, items }) !== initial,
+    [title, folder, planDayId, keepNumbers, items, initial],
   );
 
   const patch = (i: number, p: Partial<DraftItem>) => setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, ...p } : it)));
@@ -454,11 +510,18 @@ export function RoutineEditor({
     const p = problem();
     if (p) return setConfirm(p);
     const folderNow = pendingFolder.current.trim() || folder;
-    const fields = { title: title.trim(), notes, folder: folderNow, plan_day_id: planDayId, template_exercises: toTemplateExercises(items) };
+    const fields = {
+      title: title.trim(),
+      notes,
+      folder: folderNow,
+      plan_day_id: planDayId,
+      keep_numbers: keepNumbers,
+      template_exercises: toTemplateExercises(items),
+    };
     setSaving(true);
     try {
       if (templateId) await updateTemplate(templateId, fields);
-      else await createTemplate(fields.title, fields.template_exercises, { notes, folder: folderNow, planDayId });
+      else await createTemplate(fields.title, fields.template_exercises, { notes, folder: folderNow, planDayId, keepNumbers });
       onDone();
     } catch (e) {
       saveFailed(e);
@@ -503,18 +566,19 @@ export function RoutineEditor({
         notes,
         folder: pendingFolder.current.trim() || folder,
         plan_day_id: planDayId,
+        keep_numbers: keepNumbers,
         template_exercises: toTemplateExercises(items),
       });
       onOpen(id);
     };
     const p = problem();
     if (p) return setConfirm(p);
-    if (!dirty) return void run();
+    if (!dirty) return void run().catch(saveFailed);
     setConfirm({
       title: 'Duplicate with your edits?',
       message: `The copy gets what’s on screen. Unsaved edits to “${title.trim()}” itself are dropped.`,
       confirmLabel: 'Duplicate',
-      onConfirm: () => void run(),
+      onConfirm: () => void run().catch(saveFailed),
     });
   };
 
@@ -540,7 +604,7 @@ export function RoutineEditor({
       confirmLabel: 'Delete routine',
       tone: 'destructive',
       onConfirm: () => {
-        if (templateId) void deleteTemplate(templateId).then(onDone);
+        if (templateId) void deleteTemplate(templateId).then(onDone).catch(saveFailed);
       },
     });
 
@@ -588,10 +652,24 @@ export function RoutineEditor({
               <FolderPicker value={folder} folders={folders} onChange={setFolder} pendingRef={pendingFolder} />
             </View>
           )}
+          {!isDraft && (
+            <View className="px-1">
+              <ToggleRow
+                label="Keep fixed numbers"
+                hint={
+                  keepNumbers
+                    ? 'Every workout starts with the weights and reps below'
+                    : 'Off: workouts start with what you did last time'
+                }
+                value={keepNumbers}
+                onChange={setKeepNumbers}
+              />
+            </View>
+          )}
         </View>
 
         {items.map((item, index) => (
-          <Animated.View key={`${item.exercise_id}-${index}`} onLayout={reorder.measure(index)} style={reorder.rowStyle(index)}>
+          <Animated.View key={item.uid} onLayout={reorder.measure(index)} style={reorder.rowStyle(index)}>
             <View
               className={`gap-3 rounded-[20px] py-3 pl-2 pr-3.5 ${reorder.drag?.from === index ? 'bg-surface-sheet' : 'bg-surface-raised'} ${labels[index] ? 'border border-superset/40' : ''}`}
               style={
@@ -676,7 +754,7 @@ export function RoutineEditor({
                   <Stepper
                     label="rest"
                     small
-                    value={item.rest_seconds ?? defaultRest}
+                    value={restOf(item)}
                     step={15}
                     format={formatRest}
                     onChange={(v) => patch(index, { rest_seconds: Math.min(REST_SECONDS_MAX, Math.max(0, v)) })}
@@ -685,7 +763,7 @@ export function RoutineEditor({
                 </View>
                 <Pressable
                   onPress={() =>
-                    patch(index, item.sets ? collapseSets(item.sets) : { sets: expandTemplateSets(item), repsError: false })
+                    patch(index, item.sets ? collapseSets(item, item.sets) : { sets: expandTemplateSets(item), repsError: false })
                   }
                   hitSlop={6}
                   className="rounded-lg px-2 py-1 active:bg-surface-elevated"
@@ -693,11 +771,33 @@ export function RoutineEditor({
                   <Text className="text-[13px] font-semibold text-accent">{item.sets ? 'Same for all sets' : 'Customise sets'}</Text>
                 </Pressable>
               </View>
+              {item.notes == null ? (
+                <Pressable
+                  onPress={() => patch(index, { notes: '' })}
+                  hitSlop={6}
+                  className="ml-1.5 min-h-9 justify-center self-start active:opacity-70"
+                  accessibilityLabel={`Add a note to ${item.name}`}
+                >
+                  <Text className="text-[13px] font-semibold text-ink-muted">Add note</Text>
+                </Pressable>
+              ) : (
+                <TextInput
+                  value={item.notes}
+                  onChangeText={(notes) => patch(index, { notes })}
+                  autoFocus={item.notes === ''}
+                  maxLength={MAX_ROUTINE_NOTE}
+                  multiline
+                  placeholder={isDraft ? 'Note for this exercise (seat height, grip…)' : 'Note for every workout (seat height, grip…)'}
+                  placeholderTextColor={colors.subtle}
+                  accessibilityLabel={`Note for ${item.name}`}
+                  className="ml-1.5 min-h-11 rounded-xl bg-surface-elevated px-3 py-2.5 text-sm text-ink"
+                />
+              )}
               {item.tracking_type === 'duration' && !isDraft && (
                 <ToggleRow
                   label="Auto-start next set"
                   hint="Interval timer: after rest, the next set's countdown starts by itself"
-                  value={item.auto_next ?? false}
+                  value={autoNextOf(item)}
                   onChange={(v) => patch(index, { auto_next: v })}
                 />
               )}
@@ -770,6 +870,7 @@ export function RoutineEditor({
           setItems((prev) => [
             ...prev,
             ...picked.map((e, k) => ({
+              uid: nextUid++,
               exercise_id: e.id,
               name: e.name,
               order_index: prev.length + k,
@@ -783,6 +884,7 @@ export function RoutineEditor({
               target_distance_m: null,
               superset_group: null,
               auto_next: null,
+              notes: null,
               tracking_type: e.tracking_type,
               // Rep-based types start at 3 × 10; time / distance start empty.
               target_reps: usesField(e.tracking_type, 'reps') ? 10 : null,
@@ -793,7 +895,7 @@ export function RoutineEditor({
       <DurationInputSheet
         visible={editingRestIndex !== null}
         title={editingRestIndex !== null ? `Rest: ${items[editingRestIndex]?.name ?? ''}` : 'Rest'}
-        value={editingRestIndex !== null ? (items[editingRestIndex]?.rest_seconds ?? defaultRest) : defaultRest}
+        value={editingRestIndex !== null && items[editingRestIndex] ? restOf(items[editingRestIndex]) : defaultRest}
         min={0}
         max={REST_SECONDS_MAX}
         onClose={() => setEditingRestIndex(null)}
@@ -804,15 +906,17 @@ export function RoutineEditor({
   );
 }
 
-/** Per-set targets → shared targets, taken from the first working set (or the first set). */
-function collapseSets(sets: TemplateSet[]): Partial<DraftItem> {
+/**
+ * Per-set targets → shared targets, taken from the first working set (or the first set). A rep range (8-12) can't be
+ * shown per set, so it is still on the item: it comes back unless reps were typed for that set.
+ */
+function collapseSets(item: DraftItem, sets: TemplateSet[]): Partial<DraftItem> {
   const ref = sets.find((s) => s.set_type === 'working') ?? sets[0]!;
+  const keepRange = ref.reps === null && item.rep_min !== null;
   return {
     sets: null,
     target_sets: sets.length,
-    target_reps: ref.reps,
-    rep_min: null,
-    rep_max: null,
+    ...(keepRange ? {} : { target_reps: ref.reps, rep_min: null, rep_max: null }),
     target_weight_kg: ref.weight_kg,
     target_duration_s: ref.duration_s,
     target_distance_m: ref.distance_m,
@@ -961,6 +1065,7 @@ function PerSetTable({
     if (f === 'weight')
       return (
         <NumberInput
+          key={units.unit}
           value={s.weight_kg === null ? null : Number(units.display(s.weight_kg))}
           decimal
           placeholder={trackingType === 'weighted_bodyweight' ? 'BW' : units.label}
@@ -972,6 +1077,7 @@ function PerSetTable({
     if (f === 'duration') return <TimeInput value={s.duration_s} onChange={(v) => update(i, { duration_s: v })} />;
     return (
       <NumberInput
+        key={units.unit}
         value={s.distance_m === null ? null : Number(units.displayDistance(s.distance_m))}
         decimal
         placeholder={units.distanceLabel}
@@ -1074,6 +1180,7 @@ function DistanceField({ valueM, onChange }: { valueM: number | null; onChange: 
     <View className="flex-row items-center pr-2.5">
       <View className="flex-1">
         <NumberInput
+          key={units.unit}
           value={valueM === null ? null : Number(units.displayDistance(valueM))}
           decimal
           placeholder="—"

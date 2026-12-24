@@ -16,7 +16,7 @@ import {
   type Meal,
 } from '@gym/shared';
 import { useLiveQuery } from '../db/useLiveQuery';
-import { copyEntries, deleteEntry, editableEntry, saveMeal, updateEntry, updateQuickAdd, type EditableEntry } from '../db/repositories/food';
+import { copyEntries, deleteEntry, editableEntry, mealOn, saveMeal, updateEntry, updateQuickAdd, type EditableEntry } from '../db/repositories/food';
 import { deleteBatchEntry, updateBatchEntryGrams } from '../db/repositories/recipes';
 import { acceptRecalcPrompt, getTargetsForDate, markPrompted, shouldPromptRecalc } from '../db/repositories/body';
 import { useFoodUiStore } from '../state/foodUiStore';
@@ -31,6 +31,8 @@ import { DiarySummaryCard } from '../components/food/DiarySummaryCard';
 import { CopyEntriesSheet, SaveMealSheet, type PickableEntry } from '../components/food/EntryPickerSheets';
 import { PortionSheet } from '../components/food/PortionSheet';
 import { QuickAddSheet } from '../components/food/QuickAddSheet';
+import { SameAsYesterdayRow } from '../components/food/SameAsYesterdayRow';
+import { BackupReminder } from '../components/BackupReminder';
 import { formatDayKey } from '../components/food/dayLabel';
 
 const n0 = (v: number | null) => (v === null ? '–' : String(Math.round(v)));
@@ -44,7 +46,8 @@ export default function FoodScreen() {
   const setLateNightChoice = useFoodUiStore((s) => s.setLateNightChoice);
 
   const [date, setDateState] = useState(() => toLocalDateKey(new Date()));
-  // The calendar day the app last set the date to, while the user hasn't picked another day (null = user picked one).
+  // The day the app last set the date to, while the user hasn't picked another day (null = user picked one). Once
+  // it isn't the calendar day any more, the diary moves on to today.
   const followedToday = useRef<string | null>(toLocalDateKey(new Date()));
   const setDate = useCallback((d: string) => {
     followedToday.current = d === toLocalDateKey(new Date()) ? d : null;
@@ -69,26 +72,35 @@ export default function FoodScreen() {
 
   // 00:00–02:59: ask once per visit whether this visit logs to yesterday or today (spec §5.7). The answer holds while
   // adding food (add / scan / form screens) and is cleared when the app goes to the background or the window ends.
+  const startVisit = useCallback(() => {
+    const ui = useFoodUiStore.getState();
+    if (isLateNight(new Date())) {
+      if (ui.lateNightChoice === null) setAskLateNight(true);
+      return;
+    }
+    setAskLateNight(false);
+    ui.setLateNightChoice(null);
+    rollToToday();
+  }, [rollToToday]);
+  const focused = useRef(false);
   useFocusEffect(
     useCallback(() => {
-      const ui = useFoodUiStore.getState();
-      if (!isLateNight(new Date())) {
-        if (ui.lateNightChoice !== null) {
-          ui.setLateNightChoice(null);
-          setDate(toLocalDateKey(new Date()));
-        }
-        rollToToday();
-        void shouldPromptRecalc(new Date()).then(setAskRecalc);
-      } else if (ui.lateNightChoice === null) setAskLateNight(true);
-    }, [setDate, rollToToday]),
+      focused.current = true;
+      startVisit();
+      if (!isLateNight(new Date())) void shouldPromptRecalc(new Date()).then(setAskRecalc);
+      return () => {
+        focused.current = false;
+      };
+    }, [startVisit]),
   );
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'background') useFoodUiStore.getState().setLateNightChoice(null);
-      else if (state === 'active' && !isLateNight(new Date())) rollToToday();
+      // Coming back to this screen is a new visit; from another screen, the focus effect above handles it.
+      else if (state === 'active' && focused.current) startVisit();
     });
     return () => sub.remove();
-  }, [rollToToday]);
+  }, [startVisit]);
 
   const { data: entries } = useLiveQuery<FoodLogEntryRow>(
     `SELECT * FROM food_log_entries WHERE local_date = ? AND deleted_at IS NULL ORDER BY logged_at, rowid`,
@@ -103,6 +115,31 @@ export default function FoodScreen() {
   }, [entries]);
   const mealEntries = useMemo(() => byMeal.get(meal) ?? [], [byMeal, meal]);
   const mealTotals = sumNutrients(mealEntries);
+  // "Same as yesterday": only in an empty meal, when the day before has food in it. Re-read when entries change.
+  const [yesterday, setYesterday] = useState<{ ids: string[]; names: string; kcal: number } | null>(null);
+  const mealIsEmpty = mealEntries.length === 0;
+  useEffect(() => {
+    setYesterday(null); // never copy a row that belongs to another day or meal
+    if (!mealIsEmpty) return;
+    let stale = false;
+    void mealOn(addDaysToKey(date, -1), meal).then((m) => !stale && setYesterday(m));
+    return () => {
+      stale = true;
+    };
+  }, [date, meal, mealIsEmpty, entries]);
+  const copyYesterday = () => {
+    if (!yesterday) return;
+    setYesterday(null); // the row goes at once, so a double tap can't copy the meal twice
+    void copyEntries(yesterday.ids, { localDate: date, meal })
+      .then((ids) =>
+        showToast({
+          message: `Copied ${MEAL_LABELS[meal].toLowerCase()} from yesterday`,
+          actionLabel: 'Undo',
+          onAction: () => void Promise.all(ids.map(deleteEntry)).catch(saveFailed),
+        }),
+      )
+      .catch(saveFailed);
+  };
   const targets = getTargetsForDate(date);
   const pickable: PickableEntry[] = useMemo(
     () => mealEntries.map((e) => ({ id: e.id, name: e.name, saveable: e.kind === 'food' || e.kind === 'builtin' })),
@@ -153,6 +190,8 @@ export default function FoodScreen() {
           </Pressable>
         </View>
 
+        <BackupReminder />
+
         <DiarySummaryCard totals={totals} targets={targets} hasProfile={nutrition !== null} onSetUp={() => router.navigate({ pathname: '/history', params: { view: 'body', at: String(Date.now()) } })} />
 
         <SegmentedControl
@@ -183,6 +222,7 @@ export default function FoodScreen() {
               <Plus size={16} color={colors.accent} strokeWidth={2.5} />
             </Pressable>
           </View>
+          {mealIsEmpty && yesterday && <SameAsYesterdayRow names={yesterday.names} kcal={yesterday.kcal} onCopy={copyYesterday} />}
           {mealEntries.map((e) => (
             <Pressable
               key={e.id}
@@ -213,8 +253,10 @@ export default function FoodScreen() {
         onClose={() => setAskLateNight(false)}
         choices={[
           { label: `Yesterday (${formatDayKey(addDaysToKey(toLocalDateKey(new Date()), -1))})`, tone: 'primary', onPress: () => {
+            const yesterday = addDaysToKey(toLocalDateKey(new Date()), -1);
             setLateNightChoice('yesterday');
-            setDate(addDaysToKey(toLocalDateKey(new Date()), -1));
+            followedToday.current = yesterday; // set by the app, not browsed to: moves on in the morning
+            setDateState(yesterday);
           } },
           { label: 'Today', onPress: () => {
             setLateNightChoice('today');
@@ -227,10 +269,14 @@ export default function FoodScreen() {
         visible={askRecalc}
         title="Recalculate your targets?"
         message="Your weight has changed since your targets were set. Recalculate your edited targets?"
-        onClose={() => setAskRecalc(false)}
+        onClose={() => {
+          setAskRecalc(false);
+          // Swiping it away counts as "keep mine": asked at most once a month, not on every visit.
+          void markPrompted(new Date()).catch(saveFailed);
+        }}
         choices={[
-          { label: 'Recalculate', tone: 'primary', onPress: () => void markPrompted(new Date()).then(() => acceptRecalcPrompt()).catch(saveFailed) },
-          { label: 'Keep mine', onPress: () => void markPrompted(new Date()).catch(saveFailed) },
+          { label: 'Recalculate', tone: 'primary', onPress: () => void acceptRecalcPrompt().catch(saveFailed) },
+          { label: 'Keep mine', onPress: () => undefined },
         ]}
       />
 

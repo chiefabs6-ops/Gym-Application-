@@ -38,6 +38,34 @@ export const PLAN_PRESETS: readonly PlanPreset[] = [
       { id: 'cardio', name: 'Cardio' },
     ],
   },
+  {
+    // Same push / pull ids as above, so routines keep their day when switching between the two.
+    id: 'push_pull_legs',
+    name: 'Push / Pull / Legs',
+    days: [
+      { id: 'push', name: 'Push' },
+      { id: 'pull', name: 'Pull' },
+      { id: 'legs', name: 'Legs' },
+    ],
+  },
+  {
+    id: 'upper_lower',
+    name: 'Upper / Lower',
+    days: [
+      { id: 'upper_a', name: 'Upper A' },
+      { id: 'lower_a', name: 'Lower A' },
+      { id: 'upper_b', name: 'Upper B' },
+      { id: 'lower_b', name: 'Lower B' },
+    ],
+  },
+  {
+    id: 'full_body',
+    name: 'Full body',
+    days: [
+      { id: 'full_a', name: 'Full body A' },
+      { id: 'full_b', name: 'Full body B' },
+    ],
+  },
 ];
 
 export function planFromPreset(presetId: string): TrainingPlan | null {
@@ -60,6 +88,12 @@ export function planCycle(plan: TrainingPlan, lastDayId: string | null): { next:
   const i = plan.days.indexOf(next);
   return { next, done: plan.days.slice(0, i).map((d) => d.id) };
 }
+
+/**
+ * "Push" → "Push day". A name that already says "day" ("Leg day", "Day 4", "Monday") or ends in a letter or number of
+ * its own ("Upper A", "Workout 2") stays as it is.
+ */
+export const planDayTitle = (name: string) => (/day\b|\s(?:[A-Z]|\d+)$/i.test(name) ? name : `${name} day`);
 
 const cleanName = (name: string) => name.trim().slice(0, 40);
 const custom = (days: PlanDay[]): TrainingPlan => ({ preset: null, days });

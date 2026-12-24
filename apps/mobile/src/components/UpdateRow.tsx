@@ -60,6 +60,13 @@ export function UpdateRow() {
 
   return (
     <View className="gap-2 rounded-xl bg-surface-elevated p-3">
+      {update?.notes && (
+        <View className="gap-1">
+          <Text className="text-xs font-semibold text-ink">What’s new in {update.version}</Text>
+          {/* Plain text only: the release text is cleaned of markup and links in appUpdate.ts. */}
+          <Text className="text-xs leading-5 text-ink-subtle">{update.notes}</Text>
+        </View>
+      )}
       <View className="flex-row items-center gap-2">
         <Text className="flex-1 text-sm text-ink-muted">Gym Log {current}</Text>
         {update ? (

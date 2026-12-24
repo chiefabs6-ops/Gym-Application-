@@ -9,6 +9,7 @@ import {
 } from '@gym/shared';
 import { db } from '../client';
 import { createRecord, getRecord, stageCreate, stageDelete, stageUpdate, updateRecord, write, type RowPatch } from '../mutate';
+import { matchesWords, normaliseQuery } from './builtinFoods';
 import { getUserId } from './user';
 
 /**
@@ -32,6 +33,8 @@ export interface Leftover {
 }
 
 const EPS = 1e-6;
+/** Less than this left is "0 g" on screen, so the batch counts as empty (typed amounts are rounded). */
+const EMPTY_G = 0.5;
 const GRAM_SERVING = 'g';
 
 const nutrientsOf = (n: Nutrients): Nutrients => ({
@@ -115,7 +118,7 @@ export async function startBatch(p: { recipeId: string; cookedWeightG: number; f
   if (p.firstPortionG > p.cookedWeightG + EPS) throw new BatchOverdrawError(p.cookedWeightG);
   const recipe = await requireRecipe(p.recipeId);
   const per100 = recipePer100(recipe.ingredients, p.cookedWeightG);
-  const finished = p.cookedWeightG - p.firstPortionG <= EPS;
+  const finished = p.cookedWeightG - p.firstPortionG < EMPTY_G;
   const batch = stageCreate('recipe_batches', {
     user_id: await getUserId(),
     recipe_id: recipe.id,
@@ -148,7 +151,7 @@ export async function logFromBatch(p: { batchId: string; grams: number; meal: Me
       batch_id: batch.id,
     });
     entryId = entry.row.id;
-    const nowFinished = remaining - p.grams <= EPS;
+    const nowFinished = remaining - p.grams < EMPTY_G;
     return [entry, nowFinished ? await stageUpdate('recipe_batches', batch.id, { finished_at: Date.now() }) : null];
   });
   return entryId;
@@ -165,8 +168,8 @@ export async function updateBatchEntryGrams(entryId: string, grams: number, chan
     if (grams > available + EPS) throw new BatchOverdrawError(Math.max(0, available));
     const left = available - grams;
     // A batch the user finished by hand (binned) stays finished; one finished by reaching 0 g reopens.
-    const finishedByHand = batch.finished_at !== null && available - (entry.grams ?? 0) > EPS;
-    const finishedAt = finishedByHand ? batch.finished_at : left <= EPS ? (batch.finished_at ?? Date.now()) : null;
+    const finishedByHand = batch.finished_at !== null && available - (entry.grams ?? 0) >= EMPTY_G;
+    const finishedAt = finishedByHand ? batch.finished_at : left < EMPTY_G ? (batch.finished_at ?? Date.now()) : null;
     return [
       await stageUpdate('food_log_entries', entryId, {
         ...changes,
@@ -185,7 +188,7 @@ export async function deleteBatchEntry(entryId: string): Promise<void> {
     const entry = await getRecord('food_log_entries', entryId);
     const batch = entry?.batch_id ? await getRecord('recipe_batches', entry.batch_id) : null;
     // Reopen only a batch that finished by reaching 0 g, not one the user binned by hand.
-    const finishedAtZero = batch !== null && batch.finished_at !== null && (await loggedFromBatch(batch.id)) >= batch.cooked_weight_g - EPS;
+    const finishedAtZero = batch !== null && batch.finished_at !== null && (await loggedFromBatch(batch.id)) > batch.cooked_weight_g - EMPTY_G;
     return [
       await stageDelete('food_log_entries', entryId),
       batch && finishedAtZero ? await stageUpdate('recipe_batches', batch.id, { finished_at: null }) : null,
@@ -210,13 +213,24 @@ export async function openBatches(): Promise<Leftover[]> {
   );
   return rows
     .map((b) => ({ batchId: b.id, recipeName: b.recipe_name ?? 'Recipe', remainingG: b.cooked_weight_g - (b.logged ?? 0), per100: per100OfBatch(b) }))
-    .filter((l) => l.remainingG > EPS);
+    .filter((l) => l.remainingG >= EMPTY_G);
 }
 
-/** Live, unarchived recipes whose name contains the query (all of them for an empty query), A–Z. */
-export async function searchRecipes(query: string): Promise<{ id: string; name: string }[]> {
-  return db.getAllAsync(
-    `SELECT id, name FROM recipes WHERE deleted_at IS NULL AND archived_at IS NULL AND name LIKE ? ORDER BY name COLLATE NOCASE LIMIT 50`,
-    [`%${query.trim()}%`],
+/** Cooked weight of the newest batch of this recipe, or null if it was never batched. */
+export async function lastCookedWeight(recipeId: string): Promise<number | null> {
+  const r = await db.getFirstAsync<{ cooked_weight_g: number }>(
+    `SELECT cooked_weight_g FROM recipe_batches WHERE recipe_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+    [recipeId],
   );
+  return r?.cooked_weight_g ?? null;
+}
+
+/** Live, unarchived recipes whose name has every word of the query (all of them for an empty query), A–Z. */
+export async function searchRecipes(query: string): Promise<{ id: string; name: string }[]> {
+  const words = normaliseQuery(query).split(' ').filter(Boolean);
+  if (words.length === 0 && query.trim() !== '') return [];
+  const all = await db.getAllAsync<{ id: string; name: string }>(
+    `SELECT id, name FROM recipes WHERE deleted_at IS NULL AND archived_at IS NULL ORDER BY name COLLATE NOCASE`,
+  );
+  return all.filter((r) => matchesWords(r.name, words)).slice(0, 50);
 }

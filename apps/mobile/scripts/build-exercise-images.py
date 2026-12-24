@@ -82,6 +82,32 @@ MAPPING: dict[str, tuple[str | None, str]] = {
     "00000000-0000-4000-8000-000000000044": ("dips", "Dip"),
     "00000000-0000-4000-8000-000000000045": ("battle-ropes", "Battle Rope"),
     "00000000-0000-4000-8000-000000000046": ("cable-chest-press", "Decline Chest Press (Cable) [approx: standing cable press]"),
+    "00000000-0000-4000-8000-000000000047": ("db-bench-press", "Bench Press (Dumbbell)"),
+    "00000000-0000-4000-8000-000000000048": ("bent-over-db-row", "Bent Over Row (Dumbbell)"),
+    "00000000-0000-4000-8000-000000000049": ("db-lunge", "Walking Lunge (Dumbbell) [approx: lunge on the spot]"),
+    "00000000-0000-4000-8000-000000000050": ("bulgarian-split-squat", "Bulgarian Split Squat (Dumbbell)"),
+    # RepDB's front-squat shows low elbows: exactly the mistake the form guide warns about.
+    "00000000-0000-4000-8000-000000000051": (None, "Front Squat (Barbell)"),
+    "00000000-0000-4000-8000-000000000052": ("seated-leg-curl", "Seated Leg Curl (Machine)"),
+    "00000000-0000-4000-8000-000000000053": ("face-pull", "Face Pull (Cable)"),
+    "00000000-0000-4000-8000-000000000054": ("chin-ups", "Chin Up"),
+    "00000000-0000-4000-8000-000000000055": ("db-shrug", "Shrug (Dumbbell)"),
+    "00000000-0000-4000-8000-000000000056": ("assisted-pull-ups", "Assisted Pull Up (Machine)"),
+    "00000000-0000-4000-8000-000000000057": ("db-goblet-squat", "Goblet Squat (Dumbbell)"),
+    "00000000-0000-4000-8000-000000000058": ("chest-press-machine", "Chest Press (Machine)"),
+    "00000000-0000-4000-8000-000000000059": ("chest-supported-machine-row", "Seated Row (Machine)"),
+    "00000000-0000-4000-8000-000000000060": ("dumbbell-romanian-deadlift", "Romanian Deadlift (Dumbbell)"),
+    "00000000-0000-4000-8000-000000000061": ("cable-overhead-tricep-extension", "Overhead Triceps Extension (Cable)"),
+    "00000000-0000-4000-8000-000000000062": ("preacher-curl", "Preacher Curl (EZ Bar)"),
+    "00000000-0000-4000-8000-000000000063": ("hip-abduction", "Hip Abduction (Machine)"),
+    "00000000-0000-4000-8000-000000000064": ("hip-adduction", "Hip Adduction (Machine)"),
+    "00000000-0000-4000-8000-000000000065": ("seated-calf-raise", "Seated Calf Raise (Machine)"),
+    "00000000-0000-4000-8000-000000000066": ("cable-crunch", "Cable Crunch (Cable)"),
+    "00000000-0000-4000-8000-000000000067": ("back-extension", "Back Extension"),
+    "00000000-0000-4000-8000-000000000068": ("bodyweight-squat", "Bodyweight Squat"),
+    "00000000-0000-4000-8000-000000000069": ("glute-bridge", "Glute Bridge"),
+    "00000000-0000-4000-8000-000000000070": ("banded-standing-row", "Row (Resistance Band)"),
+    "00000000-0000-4000-8000-000000000071": ("side-plank", "Side Plank"),
 }
 
 POSES = (("start", "peak"), ("main",))
@@ -177,8 +203,6 @@ def load_poses(slug: str) -> list[np.ndarray]:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    for old in OUT.glob("*.png"):
-        old.unlink()  # drop images of exercises that lost their mapping
     entries: dict[str, dict] = {}
     for exercise_id, (slug, label) in MAPPING.items():
         if slug is None:
@@ -189,6 +213,11 @@ def main() -> None:
         image.save(target, optimize=True)
         entries[exercise_id] = {"aspect": round(image.width / image.height, 4), "source": slug}
         print(f"  ok {label}: {image.width}x{image.height}, {target.stat().st_size // 1024} KB")
+
+    # Only once everything was built: a failed download must not leave the app without images (they aren't in git).
+    for old in OUT.glob("*.png"):
+        if old.stem not in entries:
+            old.unlink()  # drop images of exercises that lost their mapping
 
     TS_OUT.parent.mkdir(parents=True, exist_ok=True)
     lines = [

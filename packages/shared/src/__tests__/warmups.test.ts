@@ -32,6 +32,22 @@ describe('warm-up generator', () => {
     expect(generateWarmups({ workingKg: 200, exerciseId: LEG_PRESS, equipment: 'machine', unit: 'metric' })).toHaveLength(3);
   });
 
+  it('ramps the dumbbell and machine versions of the big lifts too', () => {
+    for (const n of [47, 48, 49, 50, 57, 58, 60]) {
+      const exerciseId = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+      expect(generateWarmups({ workingKg: 40, exerciseId, equipment: 'dumbbell', unit: 'metric' }), String(n)).toHaveLength(3);
+    }
+  });
+
+  it('EZ-bar lifts get one light set, not a 20 kg bar', () => {
+    for (const exerciseId of ['00000000-0000-4000-8000-000000000014', '00000000-0000-4000-8000-000000000062']) {
+      const at = (workingKg: number) =>
+        generateWarmups({ workingKg, exerciseId, equipment: 'barbell', unit: 'metric', plates: DEFAULT_PLATE_PROFILES.metric });
+      expect(at(20)).toEqual([{ weight_kg: 10, reps: 10 }]);
+      expect(at(30)).toEqual([{ weight_kg: 15, reps: 10 }]);
+    }
+  });
+
   it('returns nothing without a working weight', () => {
     expect(generateWarmups({ workingKg: null, exerciseId: BENCH, equipment: 'barbell', unit: 'metric' })).toEqual([]);
   });

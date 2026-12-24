@@ -9,7 +9,7 @@ export const cleanFolder = (folder: string | null | undefined) => folder?.trim()
 export async function createTemplate(
   title: string,
   exercises: TemplateExercise[],
-  opts: { notes?: string | null; folder?: string | null; planDayId?: string | null } = {},
+  opts: { notes?: string | null; folder?: string | null; planDayId?: string | null; keepNumbers?: boolean } = {},
 ) {
   return createRecord('workout_templates', {
     user_id: await getUserId(),
@@ -17,6 +17,7 @@ export async function createTemplate(
     notes: opts.notes ?? null,
     folder: cleanFolder(opts.folder),
     plan_day_id: opts.planDayId ?? null,
+    keep_numbers: opts.keepNumbers ?? false,
     template_exercises: exercises,
   });
 }
@@ -29,6 +30,7 @@ export const updateTemplate = (
     notes?: string | null;
     folder?: string | null;
     plan_day_id?: string | null;
+    keep_numbers?: boolean;
     template_exercises?: TemplateExercise[];
   },
 ) => updateRecord('workout_templates', id, 'folder' in patch ? { ...patch, folder: cleanFolder(patch.folder) } : patch);
@@ -60,6 +62,7 @@ export async function duplicateTemplate(
     notes: string | null;
     folder: string | null;
     plan_day_id?: string | null;
+    keep_numbers?: boolean;
     template_exercises: TemplateExercise[];
   },
 ): Promise<string> {
@@ -74,6 +77,7 @@ export async function duplicateTemplate(
       notes: source.notes,
       folder: cleanFolder(source.folder),
       plan_day_id: source.plan_day_id ?? null,
+      keep_numbers: source.keep_numbers ?? false,
       template_exercises: source.template_exercises.map((te) => ({ ...te, sets: te.sets?.map((s) => ({ ...s })) ?? null })),
     });
     newId = staged.row.id;

@@ -27,6 +27,8 @@ export type FoodFormResult =
   | { ok: false; errors: FoodFormErrors };
 
 const OPTIONAL = ['carbs', 'fat', 'fibre', 'sugars', 'satFat', 'salt'] as const;
+/** Pure fat is about 900 kcal per 100 g; a little over allows for rounded labels. */
+const MAX_KCAL_PER_100 = 950;
 
 export function buildFoodFromForm(f: FoodFormFields): FoodFormResult {
   const errors: FoodFormErrors = {};
@@ -68,7 +70,11 @@ export function buildFoodFromForm(f: FoodFormFields): FoodFormResult {
     ['carbs', per100.carbs_g],
     ['fat', per100.fat_g],
   ];
-  for (const [key, v] of grams) if (v !== null && v > 100) errors[key] = 'More than 100 g per 100 g';
+  // Labels round a serving to the nearest gram (half a gram out), so "14 g fat in a 13.6 g tablespoon" is fine.
+  const maxGrams = 100 + (servingG ? 50 / servingG : 0) + 1e-6;
+  for (const [key, v] of grams) if (v !== null && v > maxGrams) errors[key] = 'More than 100 g per 100 g';
+  const maxKcal = servingG ? MAX_KCAL_PER_100 + 500 / servingG : MAX_KCAL_PER_100;
+  if (per100.kcal > maxKcal) errors.kcal = 'Too high: pure fat is 900 kcal per 100 g';
   if (Object.keys(errors).length > 0) return { ok: false, errors };
 
   return {

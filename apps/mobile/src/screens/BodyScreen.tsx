@@ -1,15 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Plus } from 'lucide-react-native';
-import { ACTIVITY_LABELS, addDaysToKey, ageOn, cmToFeetInches, kgToLb, maintenanceKcal, toLocalDateKey, type Targets } from '@gym/shared';
+import { ACTIVITY_LABELS, addDaysToKey, ageOn, cmToFeetInches, kgToLb, maintenanceKcal, type Targets } from '@gym/shared';
 import { useLiveQuery } from '../db/useLiveQuery';
-import { currentWeightKg, deleteWeight, getTargetsForDate, logWeight, saveProfileAndGoal, setOverride, updateWeight, weightTrend } from '../db/repositories/body';
+import { useTodayKey } from '../hooks/useTodayKey';
+import {
+  clearMeasuredMaintenance,
+  currentWeightKg,
+  deleteWeight,
+  getTargetsForDate,
+  logWeight,
+  saveProfileAndGoal,
+  setOverride,
+  trendDataFrom,
+  updateWeight,
+  weightTrend,
+} from '../db/repositories/body';
 import { ConfirmSheet, type ConfirmRequest } from '../components/ConfirmSheet';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { saveFailed } from '../state/toastStore';
 import { useSettingsStore, useUnits } from '../state/settingsStore';
 import { colors } from '../theme';
 import { LogWeightSheet, ProfileGoalSheet, TargetEditSheet } from '../components/body/BodySheets';
 import { WeightTrendChart } from '../components/body/WeightTrendChart';
+import { MaintenanceCard, useMaintenanceEstimate } from '../components/body/MaintenanceCard';
 import { formatDayKey } from '../components/food/dayLabel';
 
 const TARGET_ROWS: { key: keyof Targets; label: string; unit: string }[] = [
@@ -18,10 +32,17 @@ const TARGET_ROWS: { key: keyof Targets; label: string; unit: string }[] = [
   { key: 'carbs_g', label: 'Carbs', unit: 'g' },
   { key: 'fat_g', label: 'Fat', unit: 'g' },
 ];
-/** The chart shows the last 8 weeks; the headline change compares with 4 weeks ago. */
-const CHART_DAYS = 56;
+/** Chart ranges; the headline change always compares with 4 weeks ago. */
+const RANGES = [
+  { value: '8w', label: '8 weeks', days: 56 },
+  { value: '6m', label: '6 months', days: 182 },
+  { value: '1y', label: '1 year', days: 365 },
+] as const;
+type Range = (typeof RANGES)[number]['value'];
 const CHANGE_DAYS = 28;
 const WEIGH_INS_SHOWN = 5;
+/** The hint about measuring maintenance only shows once logging has started. */
+const QUIET_LINE_MIN_DAYS = 7;
 
 /** History → Body (spec §8): weight and its trend against the goal, body details and goal, daily targets, weigh-ins. */
 export default function BodyScreen() {
@@ -32,24 +53,32 @@ export default function BodyScreen() {
   const [editingTarget, setEditingTarget] = useState<keyof Targets | null>(null);
   const [weight, setWeight] = useState<number | null>(null);
   const [weightBefore, setWeightBefore] = useState<number | null>(null);
-  const [editingWeigh, setEditingWeigh] = useState<{ id: string; value: number } | null>(null);
+  const [editingWeigh, setEditingWeigh] = useState<{ id: string; value: number; local_date: string } | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
-  const [trend, setTrend] = useState<{ local_date: string; value: number }[]>([]);
   const [allWeighIns, setAllWeighIns] = useState(false);
+  const [range, setRange] = useState<Range>('8w');
 
   const { data: weighIns } = useLiveQuery<{ id: string; local_date: string; value: number }>(
     `SELECT id, local_date, value FROM body_metrics WHERE deleted_at IS NULL AND metric = 'weight' ORDER BY local_date DESC, measured_at DESC LIMIT 100`,
     [],
     ['body_metrics'],
   );
-  const today = toLocalDateKey(new Date());
+  const today = useTodayKey();
   const changeFrom = addDaysToKey(today, -CHANGE_DAYS);
+  const chartFrom = addDaysToKey(today, -RANGES.find((r) => r.value === range)!.days);
+  // The chart has its own query by date, so a long range isn't cut off by the weigh-ins list's limit.
+  const { data: chartRows } = useLiveQuery<{ local_date: string; value: number }>(
+    `SELECT local_date, value FROM body_metrics WHERE deleted_at IS NULL AND metric = 'weight' AND local_date >= ? ORDER BY local_date`,
+    [trendDataFrom(chartFrom)],
+    ['body_metrics'],
+  );
+  const trend = useMemo(() => weightTrend(chartRows, chartFrom), [chartRows, chartFrom]);
   useEffect(() => {
     void currentWeightKg().then(setWeight);
     void currentWeightKg(changeFrom).then(setWeightBefore);
-    void weightTrend().then(setTrend);
   }, [weighIns, changeFrom]);
 
+  const { result: measured, loggedDays } = useMaintenanceEstimate(today);
   const targets = getTargetsForDate(today);
   const overrides = nutrition?.overrides ?? {};
   const toDisplay = (kg: number) => (units.unit === 'imperial' ? kgToLb(kg) : kg);
@@ -75,6 +104,8 @@ export default function BodyScreen() {
       ? 'Maintain weight'
       : `${goal.kind === 'lose' ? 'Lose' : 'Gain'} ${units.format(goal.rate_kg_per_week, 2)} a week`;
   const profile = nutrition?.profile;
+  const formulaKcal = profile && weight !== null ? maintenanceKcal(profile, weight, today) : null;
+  const measuredInUse = nutrition?.maintenance_kcal ?? null;
   const height = !profile
     ? ''
     : units.unit === 'imperial'
@@ -109,11 +140,13 @@ export default function BodyScreen() {
           {goalLine && <Key swatch={<View className="w-3.5 border-t-2 border-dashed border-ink-muted" />} label="Goal pace" />}
         </View>
 
+        <SegmentedControl value={range} options={RANGES} onChange={setRange} />
+
         <WeightTrendChart
-          points={[...weighIns].reverse()}
+          points={chartRows}
           trend={trend}
           goal={goalLine}
-          fromKey={addDaysToKey(today, -CHART_DAYS)}
+          fromKey={chartFrom}
           todayKey={today}
           toDisplay={toDisplay}
         />
@@ -144,9 +177,13 @@ export default function BodyScreen() {
           {weight !== null && (
             <View className="flex-row rounded-[14px] bg-surface-elevated py-3">
               <View className="flex-1 gap-0.5 px-3.5">
-                <Text className="text-xs text-ink-muted">Maintenance</Text>
+                <View className="flex-row items-center gap-1.5">
+                  <Text className="text-xs text-ink-muted">Maintenance</Text>
+                  {measuredInUse !== null && <Text className="text-xs text-accent">Measured</Text>}
+                </View>
                 <Text className="text-lg font-medium tabular-nums text-ink">
-                  ≈ {maintenanceKcal(profile, weight, today).toLocaleString()} <Text className="text-[13px] text-ink-muted">kcal</Text>
+                  {measuredInUse !== null ? measuredInUse.toLocaleString() : `≈ ${formulaKcal!.toLocaleString()}`}{' '}
+                  <Text className="text-[13px] text-ink-muted">kcal</Text>
                 </Text>
               </View>
               {targets && (
@@ -159,6 +196,19 @@ export default function BodyScreen() {
               )}
             </View>
           )}
+          {weight !== null && measuredInUse !== null && (
+            <Pressable
+              onPress={() => void clearMeasuredMaintenance().catch(saveFailed)}
+              hitSlop={{ top: 12, bottom: 12 }}
+              accessibilityRole="button"
+              className="min-h-[44px] justify-center self-start"
+            >
+              <Text className="text-sm text-ink-muted underline">Back to the formula</Text>
+            </Pressable>
+          )}
+          {weight !== null && measuredInUse === null && measured && 'missing' in measured && measured.missing !== 'unlikely' && loggedDays >= QUIET_LINE_MIN_DAYS && (
+            <Text className="text-xs text-ink-muted">Log your food on 21 days and your weight 8 times in 4 weeks to measure this.</Text>
+          )}
         </View>
       ) : (
         <Pressable
@@ -167,6 +217,10 @@ export default function BodyScreen() {
         >
           <Text className="text-base font-bold text-surface">Set up body details and goal</Text>
         </Pressable>
+      )}
+
+      {nutrition && profile && goal && formulaKcal !== null && (
+        <MaintenanceCard result={measured} inUseKcal={measuredInUse ?? formulaKcal} />
       )}
 
       {nutrition && (
@@ -194,7 +248,7 @@ export default function BodyScreen() {
                       {Math.round(targets[row.key]).toLocaleString()} <Text className="text-[13px] text-ink-muted">{row.unit}</Text>
                     </Text>
                     {edited && (
-                      <Pressable onPress={() => void setOverride(row.key, null)} hitSlop={8} accessibilityLabel={`Reset ${row.label}`}>
+                      <Pressable onPress={() => void setOverride(row.key, null).catch(saveFailed)} hitSlop={8} accessibilityLabel={`Reset ${row.label}`}>
                         <Text className="text-xs text-pr">Set by you · Reset</Text>
                       </Pressable>
                     )}
@@ -250,7 +304,13 @@ export default function BodyScreen() {
         unit={units.unit}
         toKg={units.toKg}
         initial={editingWeigh ? units.display(editingWeigh.value, 1) : undefined}
-        onSave={(kg) => editingWeigh && void updateWeight(editingWeigh.id, kg).catch(saveFailed)}
+        initialDate={editingWeigh?.local_date}
+        onSave={(kg, localDate) => {
+          if (!editingWeigh) return;
+          // The box shows one decimal: when only the day changed, keep the exact weight that was saved.
+          const same = units.display(kg, 1) === units.display(editingWeigh.value, 1);
+          void updateWeight(editingWeigh.id, { kg: same ? editingWeigh.value : kg, localDate }).catch(saveFailed);
+        }}
         onDelete={() =>
           editingWeigh &&
           setConfirm({
