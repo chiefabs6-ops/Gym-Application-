@@ -20,6 +20,7 @@ import { saveFailed, showToast } from '../state/toastStore';
 import { colors } from '../theme';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { PortionSheet } from '../components/food/PortionSheet';
+import { GlowBackground } from '../components/GlowBackground';
 
 type Mode = 'new' | 'edit' | 'check' | 'label';
 
@@ -110,7 +111,8 @@ export default function FoodFormScreen() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top']}>
+    <SafeAreaView className="flex-1" edges={['top']}>
+      <GlowBackground />
       <View className="flex-row items-center gap-3 px-4 pt-3">
         <Pressable onPress={done} hitSlop={10} accessibilityLabel="Close">
           <X size={24} color={colors.ink} />

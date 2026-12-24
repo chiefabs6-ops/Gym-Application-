@@ -4,6 +4,16 @@ import * as Haptics from 'expo-haptics';
 import { Dumbbell, Play, Trash2 } from 'lucide-react-native';
 import { colors } from '../theme';
 import { BottomSheet } from './BottomSheet';
+import type { ConfirmRequest } from './ConfirmSheet';
+
+/** Asked before starting a workout while a "New workout" is still being put together on the Workout tab. */
+export const draftLossRequest = (title: string, onConfirm: () => void): ConfirmRequest => ({
+  title: 'Drop the workout you’re building?',
+  message: `The new workout on the Workout tab hasn’t been started. Starting “${title}” drops it.`,
+  confirmLabel: `Drop it & start ${title}`,
+  tone: 'destructive',
+  onConfirm,
+});
 
 interface Props {
   /** Routine the user tried to start; null hides the sheet. */

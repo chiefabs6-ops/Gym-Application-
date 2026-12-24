@@ -3,6 +3,7 @@ import { KG_PER_LB, type UnitSystem } from './domain';
 import { EFFORT_INPUTS } from './effort';
 import { plateProfileSchema } from './plates';
 import { trainingPlanSchema } from './plans';
+import { STEP_KG_MAX, STEP_KG_MIN } from './progression';
 import { nutritionSettingsSchema } from './targets';
 
 /**
@@ -16,6 +17,8 @@ export type PreviousSource = (typeof PREVIOUS_SOURCES)[number];
 export const REST_SECONDS_MIN = 15;
 export const REST_SECONDS_MAX = 600;
 export const MAX_CUSTOM_REST_PRESETS = 8;
+/** Gyms in the plate calculator. The "+ Gym" button stops here: a longer list would be dropped on the next load. */
+export const MAX_PLATE_PROFILES = 10;
 /** Built-in rest presets (seconds), always offered. */
 export const BUILT_IN_REST_PRESETS = [45, 60, 90, 120, 180] as const;
 
@@ -38,7 +41,7 @@ export const settingsSchema = z.object({
   /** Interval timer: last "auto-start next set" choice per exercise (exercise id → on/off). */
   exercise_auto_next: z.record(z.boolean()).catch({}),
   /** Gyms for the plate calculator (empty = the built-in default for the user's unit). */
-  plate_profiles: z.array(plateProfileSchema).max(10).catch([]),
+  plate_profiles: z.array(plateProfileSchema).max(MAX_PLATE_PROFILES).catch([]),
   active_plate_profile: z.string().nullable().catch(null),
   /** Lock-screen card with the next set and a "Complete set" button while a workout is running. */
   workout_notification: z.boolean().catch(true),
@@ -48,6 +51,15 @@ export const settingsSchema = z.object({
   training_plan: trainingPlanSchema.nullable().catch(null),
   /** Food tracking: body profile, goal, hand-edited targets and target history (see targets.ts). null = not set up. */
   nutrition: nutritionSettingsSchema.nullable().catch(null),
+  /** "Try a heavier weight": step per exercise in kg (exercise id → step). Not listed = by equipment (progression.ts). */
+  exercise_step_kg: z.record(z.number().min(STEP_KG_MIN).max(STEP_KG_MAX)).catch({}),
+  /** First launch pages done or skipped (epoch ms). null = not yet. */
+  onboarded_at: z.number().int().nonnegative().nullable().catch(null),
+
+  /** Plan generator: when the safety check was passed. Only the date is kept, never an answer. */
+  plan_safety_ok_at: z.number().int().nonnegative().nullable().catch(null),
+  /** Plan generator: when the safety tips were shown before the first generated workout. */
+  plan_tips_seen_at: z.number().int().nonnegative().nullable().catch(null),
 });
 
 export type AppSettings = z.infer<typeof settingsSchema>;

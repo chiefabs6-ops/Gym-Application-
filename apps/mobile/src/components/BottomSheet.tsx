@@ -63,7 +63,7 @@ export function BottomSheet({
           accessibilityRole="button"
           accessibilityLabel="Close"
         />
-        <View className={`rounded-t-3xl border-t border-surface-border bg-surface-raised ${className}`}>{children}</View>
+        <View className={`rounded-t-3xl border-t border-surface-border bg-surface-sheet ${className}`}>{children}</View>
       </View>
     </Modal>
   );

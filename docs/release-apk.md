@@ -29,11 +29,18 @@ adb install -r android/app/build/outputs/apk/release/app-release.apk   # -r keep
 The QR code in `README.md` / `docs/update-qr.png` points at
 `https://github.com/chiefabs6-ops/Gym-Application-/releases/latest/download/gym-log.apk`, so it never changes:
 each new GitHub release with an asset named exactly `gym-log.apk` becomes what it downloads.
+The app's **Settings → About → Check for update** button (`src/services/appUpdate.ts`) reads the same "latest release"
+from the GitHub API, compares its tag with `expo.version`, downloads `gym-log.apk` and opens Android's installer
+(`REQUEST_INSTALL_PACKAGES`; Android asks once to allow installs from Gym Log). Drafts and prereleases are ignored,
+so a release only reaches phones once it is published as the latest.
 1. Bump `expo.version` and `expo.android.versionCode` in `apps/mobile/app.json` (Android refuses an APK whose
    versionCode is lower than the installed one).
 2. Prebuild + `npm run build:android:release`, then commit and push.
 3. Create a GitHub release (tag `v<version>`) and upload `android/app/build/outputs/apk/release/app-release.apk`
    renamed to `gym-log.apk`.
+4. In the release text, write 2–5 short lines for users: what is new or fixed, in plain words. The app shows this text
+   as "What’s new" above the update button. It is shown as plain text: markdown signs and links are removed, and
+   only the first 800 characters are kept.
 - Always sign with the same keystore (the template debug keystore today). A different key means Android won't
   update over the old install, and the user would have to uninstall (losing data unless backed up).
 - Windows: the NDK's bundled `ninja.exe` 1.10.2 can't handle paths over 260 chars (react-native-keyboard-controller

@@ -15,6 +15,8 @@ checklist, and tick items (with date) only after verifying them on the emulator/
 Docker, sync enablement); it is deferred to ROADMAP Phase 8. Keep the existing sync code intact but unused.
 **Exception (2026-10-26, ROADMAP 2.15):** food search and barcode lookup use Open Food Facts online; anything fetched
 is saved on the phone. Everything else (built-in foods, diary, targets, weight) stays offline.
+**Exception (2026-11-09):** Settings → "Check for update" reads the latest GitHub release and downloads its APK, only
+when tapped (see `docs/release-apk.md`).
 
 ## More docs (read only when relevant)
 - `docs/release-apk.md`: building and installing the release APK on the phone (JAVA_HOME, prebuild, keystore, metro quirk, permissions, icons).
@@ -72,10 +74,15 @@ is saved on the phone. Everything else (built-in foods, diary, targets, weight) 
 - Exercise logging types (`packages/shared/src/tracking.ts`) drive the set table (`SetRow` / `SetTableHeader`),
   PREVIOUS text (`formatSetSummary`), routine targets and PRs. Supersets: neighbours sharing `superset_group`
   (`packages/shared/src/supersets.ts`); the workout screen auto-advances within a superset and rests after the round.
+- "Last time" has one source, `apps/mobile/src/db/matchPrevious.ts`: PREVIOUS, the numbers a routine starts with
+  (`fillFromLast`, off when the routine has `keep_numbers`), and the lock-screen button. Warm-ups match warm-ups, drop
+  sets match drop sets, and an exercise that is in a workout twice is matched by its place (`occurrence`).
+- A workout with nothing ticked isn't kept: finishing one, or leaving a past workout empty, offers to discard it. If the
+  app is closed first, the empty past workout stays in History but doesn't count as a plan day (`DONE_WORKOUT_SQL`).
 - PR engine (`apps/mobile/src/services/prEngine.ts`) runs one aggregate SQL query on set completion. Its SQL
   mirrors `epley1RM` (`weight * (1 + reps/30)`) in `packages/shared/src/pr.ts`. **Change both together.**
   History detail badges use `SESSION_PR_SQL` (same file, same expression), derived on the fly so edits recompute them.
-  Records depend on the exercise's `tracking_type` (`RECORD_KINDS` in pr.ts); the SQL `BEST_COLUMNS` mirrors
+  Records depend on the exercise's `tracking_type` (`RECORD_KINDS` in pr.ts); the SQL `bestColumns` mirrors
   `setMetrics()`. Volume only counts `countsTowardVolume` types (`volumeTypeSql` for SQL).
   Warmups and empty sets never count; no badge if there's no prior history.
 
@@ -86,6 +93,23 @@ is saved on the phone. Everything else (built-in foods, diary, targets, weight) 
   reloaded only when the bundled list version changes.
 - Batch leftovers are calculated (cooked weight − logged grams), never stored, so editing/deleting an entry puts the
   amount back.
+
+- Progress maths is shared and pure: `exerciseHistory.ts` (exercise page), `compare.ts` (summary after finishing),
+  `progression.ts` ("Try a heavier weight": only ever a suggestion), `trainingStats.ts` (weeks, sets per muscle).
+- Plan generator (`packages/shared/src/planGenerator.ts`, `planSafety.ts`): fixed rules, no AI, nothing sent. Rules and
+  safety wording come from `docs/superpowers/specs/2026-12-24-plan-generator-design.md`: change them there first. Pages
+  only follow `nextGeneratorStep()`, so no plan is reached without the safety check. Only dates are stored, never answers.
+- Alerts are asked for once, when the first rest or interval starts (`state/alertsAskStore.ts`), never at startup.
+
+### 4c. Automatic backups (`apps/mobile/src/services/backup.ts`)
+- Once a day, only when something changed, never during a workout. `backupsToDelete` (`packages/shared/src/backup.ts`)
+  keeps the newest 14 days plus one per month for a year. Never delete: the file just written, a file with a name the
+  app didn't give, or a file from before the folder was picked (`auto_backup_since`: it may be the only copy from
+  before a reinstall).
+- Restoring lets the backup's settings win only on a fresh install where nobody changed a setting yet (meta key
+  `settings_pristine`, cleared by `settingsStore.update`). A new preference the app sets by itself (a date it notes
+  down) belongs in `NOTED` there, or it counts as a change and a restore silently drops the user's settings. Facts about
+  this phone (`alerts_asked_at`) go in `sync_meta`, never in preferences: those travel with backups.
 
 ### 5. Generated assets (don't hand-edit outputs)
 - Rest-timer beeps: `node apps/mobile/scripts/generate-beeps.mjs` → `apps/mobile/assets/sounds/*.wav`.
@@ -99,5 +123,6 @@ is saved on the phone. Everything else (built-in foods, diary, targets, weight) 
   CoFID (OGL v3) is the main source; USDA FoodData Central (CC0) fills gaps; near-duplicates get `hidden_by`.
   Keep the attributions in `assets/foods/SOURCES.md` and in Settings. Ids (`cofid:<code>`, `usda:<fdc_id>`) never change.
 - Form tips: `packages/shared/src/formGuides.ts`; a test enforces a guide for every canonical exercise.
+- Other names people search for ("RDL", "OHP"): `packages/shared/src/exerciseAliases.ts`, used by `apps/mobile/src/db/search.ts`.
 - Canonical exercises: never change an id; adding/renaming one needs a form guide (test-enforced) and an entry in
   `build-exercise-images.py`. The on-device seed upserts canonical rows at every launch, so renames reach old installs.

@@ -84,6 +84,18 @@ describe('built-in foods', () => {
 });
 
 describe('bundled list loading', () => {
+  it('a set or food saved while the list is loading is kept (no overlapping transactions)', async () => {
+    const big = { version: 'test-big', foods: Array.from({ length: 1200 }, (_, i) => food(`usda:${i}`, `Food ${i}`)) };
+    const loading = seedBuiltinFoods(big);
+    const base = { user_id: userId, brand: null, barcode: null, source: 'custom' as const, basis: 'g' as const, kcal: 1, protein_g: null,
+      carbs_g: null, fat_g: null, fibre_g: null, sugars_g: null, sat_fat_g: null, salt_g: null, servings: [], archived_at: null };
+    for (let i = 0; i < 20; i++) await createRecord('foods', { ...base, name: `Mine ${i}` });
+    await loading;
+    expect(await count()).toBe(1200);
+    expect((await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM foods'))!.n).toBe(20);
+    expect(await getMeta('builtin_foods_version')).toBe('test-big');
+  });
+
   it('startup (initDatabase) does not load the food list; it loads separately, once per version', async () => {
     resetTestDatabase();
     await initDatabase();

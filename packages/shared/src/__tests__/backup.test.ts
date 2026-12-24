@@ -1,5 +1,40 @@
 import { describe, expect, it } from 'vitest';
-import { BACKUP_FORMAT, BACKUP_VERSION, buildWorkoutCsv, csvEscape, parseBackup, skippedDataMessage, type BackupTables } from '../backup';
+import { backupsToDelete } from '../backup';
+
+describe('backupsToDelete', () => {
+  const day = (n: number) => {
+    const d = new Date(Date.UTC(2026, 11, 24) - n * 86_400_000);
+    return d.toISOString().slice(0, 10);
+  };
+  const file = (key: string, time = '1800') => `gymlog-backup-${key}_${time}.json`;
+
+  it('keeps the last 14 days and the newest file of each month', () => {
+    const names = Array.from({ length: 60 }, (_, n) => file(day(n))); // 24 Dec back to 26 Oct
+    const kept = names.filter((n) => !backupsToDelete(names).includes(n));
+    expect(kept).toEqual([...Array.from({ length: 14 }, (_, n) => file(day(n))), file('2026-11-30'), file('2026-10-31')]);
+  });
+
+  it('keeps only the newest file of a day', () => {
+    const names = [file(day(0), '0900'), file(day(0), '1830'), file(day(1), '1200')];
+    expect(backupsToDelete(names)).toEqual([file(day(0), '0900')]);
+  });
+
+  it('sorts names with and without seconds, and leaves files someone renamed alone', () => {
+    const today = day(0);
+    const mine = [`gymlog-backup-${today} before new phone.json`, `gymlog-backup-${today}-old-phone.json`];
+    expect(backupsToDelete([file(today, '1830'), file(today, '183012'), file(today, '090000'), ...mine])).toEqual([file(today, '1830'), file(today, '090000')]);
+  });
+
+  it('stops after a year of months, and never touches other files', () => {
+    const months = Array.from({ length: 20 }, (_, i) => file(`${2026 - Math.floor((i + 1) / 12)}-${String(12 - ((i + 0) % 12)).padStart(2, '0')}-01`));
+    const names = [...new Set(months), 'holiday-photo.jpg', 'gymlog-backup-notes.txt', 'my gymlog-backup-2020-01-01_1200.json'];
+    const gone = backupsToDelete(names, 1, 3);
+    expect(names.filter((n) => n.startsWith('gymlog-backup-2') && !gone.includes(n))).toHaveLength(3);
+    expect(gone.every((n) => n.startsWith('gymlog-backup-2'))).toBe(true);
+    expect(backupsToDelete([])).toEqual([]);
+  });
+});
+import { BACKUP_FORMAT, BACKUP_VERSION, buildFoodCsv, buildWeightCsv, buildWorkoutCsv, csvEscape, parseBackup, skippedDataMessage, type BackupTables } from '../backup';
 
 const U = '11111111-1111-4111-8111-111111111111';
 const S1 = '22222222-2222-4222-8222-222222222222';
@@ -81,6 +116,122 @@ describe('buildWorkoutCsv', () => {
   it('csvEscape handles empty values', () => {
     expect(csvEscape(null)).toBe('');
     expect(csvEscape('a\nb')).toBe('"a\nb"');
+  });
+});
+
+const food = (n: number, extra: Partial<BackupTables['food_log_entries'][number]> = {}): BackupTables['food_log_entries'][number] => ({
+  ...base,
+  id: id(100 + n),
+  user_id: U,
+  local_date: '2026-12-01',
+  meal: 'breakfast',
+  logged_at: 1000 + n,
+  kind: 'food',
+  food_id: null,
+  builtin_food_id: null,
+  recipe_id: null,
+  batch_id: null,
+  name: 'Oats',
+  serving_label: 'g',
+  servings: 50,
+  grams: 50,
+  kcal: 190,
+  protein_g: 6.5,
+  carbs_g: 33,
+  fat_g: null,
+  fibre_g: 5,
+  sugars_g: 0.5,
+  sat_fat_g: 0.8,
+  salt_g: 0,
+  ...extra,
+});
+
+const weigh = (n: number, extra: Partial<BackupTables['body_metrics'][number]> = {}): BackupTables['body_metrics'][number] => ({
+  ...base,
+  id: id(200 + n),
+  user_id: U,
+  local_date: '2026-12-01',
+  measured_at: 1000 + n,
+  metric: 'weight',
+  value: 80.5,
+  ...extra,
+});
+
+describe('buildFoodCsv', () => {
+  it('writes a header and one row per live entry', () => {
+    const lines = buildFoodCsv({ food_log_entries: [food(1), food(2, { deleted_at: 9 })] }).trim().split('\r\n');
+    expect(lines[0]).toBe('Date,Meal,Food,Amount,Unit,Grams,Calories,Protein (g),Carbs (g),Fat (g),Fibre (g),Sugars (g),Saturated fat (g),Salt (g)');
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toBe('2026-12-01,Breakfast,Oats,50,g,50,190,6.5,33,,5,0.5,0.8,0');
+  });
+
+  it('rounds amounts to two places', () => {
+    const lines = buildFoodCsv({ food_log_entries: [food(1, { protein_g: 4.8839999999999995, grams: 299.70000000000005 })] }).split('\r\n');
+    expect(lines[1]).toBe('2026-12-01,Breakfast,Oats,50,g,299.7,190,4.88,33,,5,0.5,0.8,0');
+  });
+
+  it('leaves unknown values empty, not 0, and quick adds have no amount', () => {
+    const lines = buildFoodCsv({
+      food_log_entries: [food(1, { kind: 'quick', name: 'Snack', serving_label: null, servings: null, grams: null, protein_g: null })],
+    })
+      .trim()
+      .split('\r\n');
+    expect(lines[1]).toBe('2026-12-01,Breakfast,Snack,,,,190,,33,,5,0.5,0.8,0');
+  });
+
+  it('sorts by date, then meal order, then logged time', () => {
+    const lines = buildFoodCsv({
+      food_log_entries: [
+        food(1, { name: 'D2', local_date: '2026-12-02' }),
+        food(2, { name: 'Snack', meal: 'snacks' }),
+        food(3, { name: 'Dinner', meal: 'dinner' }),
+        food(4, { name: 'Late', meal: 'breakfast', logged_at: 5000 }),
+        food(5, { name: 'Early', meal: 'breakfast', logged_at: 10 }),
+      ],
+    })
+      .trim()
+      .split('\r\n')
+      .slice(1)
+      .map((l) => l.split(',')[2]);
+    expect(lines).toEqual(['Early', 'Late', 'Dinner', 'Snack', 'D2']);
+  });
+
+  it('turns a formula in a food name into text', () => {
+    const lines = buildFoodCsv({ food_log_entries: [food(1, { name: '=HYPERLINK("http://x","go")' })] }).trim().split('\r\n');
+    expect(lines[1]).toContain(`"'=HYPERLINK(""http://x"",""go"")"`);
+  });
+});
+
+describe('buildWeightCsv', () => {
+  it('writes a header and one row per live weigh-in, oldest first', () => {
+    const lines = buildWeightCsv({
+      body_metrics: [weigh(2, { local_date: '2026-12-02', value: 81 }), weigh(1), weigh(3, { deleted_at: 9 })],
+    })
+      .trim()
+      .split('\r\n');
+    expect(lines).toEqual(['Date,Weight (kg)', '2026-12-01,80.5', '2026-12-02,81']);
+  });
+});
+
+describe('csvEscape formula guard', () => {
+  it('prefixes text that a spreadsheet would run', () => {
+    expect(csvEscape('=1+1')).toBe("'=1+1");
+    expect(csvEscape('+1')).toBe("'+1");
+    expect(csvEscape('-1')).toBe("'-1");
+    expect(csvEscape('@SUM(A1)')).toBe("'@SUM(A1)");
+    expect(csvEscape('\tx')).toBe("'\tx");
+    expect(csvEscape('\rx')).toBe(`"'\rx"`);
+  });
+
+  it('leaves numbers alone, also negative ones', () => {
+    expect(csvEscape(-20)).toBe('-20');
+    expect(csvEscape(0)).toBe('0');
+  });
+
+  it('is applied in the workout export too', () => {
+    const t = tables();
+    t.sets[0] = { ...t.sets[0]!, notes: '=cmd' };
+    expect(buildWorkoutCsv(t)).toContain(",'=cmd");
   });
 });
 

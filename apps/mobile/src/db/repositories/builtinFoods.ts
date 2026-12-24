@@ -1,6 +1,7 @@
 import type { FoodRow, Nutrients, Serving } from '@gym/shared';
-import { db } from '../client';
-import { getMeta, setMeta } from '../meta';
+import { db, withDbLock } from '../client';
+import { deleteMeta, getMeta, setMeta } from '../meta';
+import { matchesWords, normaliseQuery } from '../search';
 
 /**
  * Bundled CoFID + USDA food list (ROADMAP 2.15, built by scripts/build-food-db.py). Lives in the local,
@@ -42,9 +43,13 @@ async function bundledFoods(): Promise<BuiltinFoodsFile> {
   return (await import('../../../assets/foods/builtin-foods.json')).default as BuiltinFoodsFile;
 }
 
+/** Rows per transaction while loading: small, so saving a set meanwhile only waits for one chunk. */
+const SEED_CHUNK = 500;
+
 /**
  * Loads the bundled list into `builtin_foods` when its version changed. Runs after startup (root layout), not in
- * initDatabase, so a failure here can never stop the app from opening.
+ * initDatabase, so a failure here can never stop the app from opening. The stored version is cleared first and set
+ * last, so an interrupted load starts again on the next launch.
  */
 export async function seedBuiltinFoods(data?: BuiltinFoodsFile): Promise<void> {
   const stored = await getMeta('builtin_foods_version');
@@ -52,24 +57,29 @@ export async function seedBuiltinFoods(data?: BuiltinFoodsFile): Promise<void> {
   const file = data ?? (await bundledFoods());
   if (stored === file.version) return;
   const sql = `INSERT INTO builtin_foods (${COLUMNS.join(', ')}) VALUES (${COLUMNS.map(() => '?').join(', ')})`;
-  await db.withTransactionAsync(async () => {
+  const locked = (task: () => Promise<void>) => withDbLock(() => db.withTransactionAsync(task));
+  await locked(async () => {
+    await deleteMeta('builtin_foods_version');
     await db.runAsync('DELETE FROM builtin_foods');
-    const stmt = await db.prepareAsync(sql);
-    try {
-      for (const f of file.foods) {
-        await stmt.executeAsync([f.id, f.name, f.name_search, f.source, f.basis, f.kcal, f.protein_g, f.carbs_g, f.fat_g,
-          f.fibre_g, f.sugars_g, f.sat_fat_g, f.salt_g, JSON.stringify(f.servings), f.hidden_by ?? null]);
-      }
-    } finally {
-      await stmt.finalizeAsync();
-    }
-    await setMeta('builtin_foods_version', file.version);
   });
+  for (let i = 0; i < file.foods.length; i += SEED_CHUNK) {
+    await locked(async () => {
+      const stmt = await db.prepareAsync(sql);
+      try {
+        for (const f of file.foods.slice(i, i + SEED_CHUNK)) {
+          await stmt.executeAsync([f.id, f.name, f.name_search, f.source, f.basis, f.kcal, f.protein_g, f.carbs_g, f.fat_g,
+            f.fibre_g, f.sugars_g, f.sat_fat_g, f.salt_g, JSON.stringify(f.servings), f.hidden_by ?? null]);
+        }
+      } finally {
+        await stmt.finalizeAsync();
+      }
+    });
+  }
+  await setMeta('builtin_foods_version', file.version);
 }
 
-/** Same normalisation as the build script's name_search: lowercase ASCII words. */
-export const normaliseQuery = (q: string) =>
-  q.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Moved to ../search (also used by the exercise search); re-exported so other files keep importing them from here.
+export { matchesWords, normaliseQuery };
 
 const per100Of = (r: Nutrients): Nutrients => ({
   kcal: r.kcal, protein_g: r.protein_g, carbs_g: r.carbs_g, fat_g: r.fat_g,
@@ -105,12 +115,11 @@ export async function searchLocalFoods(query: string, limit = 50): Promise<Local
   if (words.length === 0) return [];
   const likes = words.map((w) => `%${w}%`);
 
-  const userWhere = words.map(() => `(name || ' ' || COALESCE(brand, '')) LIKE ?`).join(' AND ');
-  const mine = await db.getAllAsync<FoodDbRow>(
-    `SELECT * FROM foods WHERE deleted_at IS NULL AND archived_at IS NULL AND ${userWhere}
-     ORDER BY length(name), name COLLATE NOCASE LIMIT ?`,
-    [...likes, limit],
+  // Own foods have no name_search column, and SQL can't drop accents, so they are matched here.
+  const own = await db.getAllAsync<FoodDbRow>(
+    `SELECT * FROM foods WHERE deleted_at IS NULL AND archived_at IS NULL ORDER BY length(name), name COLLATE NOCASE`,
   );
+  const mine = own.filter((f) => matchesWords(`${f.name} ${f.brand ?? ''}`, words)).slice(0, limit);
 
   const match = words.map(() => 'name_search LIKE ?').join(' AND ');
   const builtin = await db.getAllAsync<BuiltinRow>(

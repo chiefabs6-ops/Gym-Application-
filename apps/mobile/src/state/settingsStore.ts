@@ -13,7 +13,8 @@ import {
   type AppSettings,
   type UnitSystem,
 } from '@gym/shared';
-import { updateRecord } from '../db/mutate';
+import { deleteMeta } from '../db/meta';
+import { stageUpdate, write } from '../db/mutate';
 import { getLocalUser, getUserId } from '../db/repositories/user';
 
 /**
@@ -26,8 +27,12 @@ interface SettingsState extends AppSettings {
   unit: UnitSystem;
   loaded: boolean;
   load: () => Promise<void>;
-  update: (patch: Partial<AppSettings> & { unit?: UnitSystem }) => Promise<void>;
+  /** `firstLaunch`: the unit chosen on the welcome pages. Not counted as a changed setting (see settings_pristine). */
+  update: (patch: Partial<AppSettings> & { unit?: UnitSystem }, opts?: { firstLaunch?: boolean }) => Promise<void>;
 }
+
+/** Dates the app notes down by itself. A backup's settings may still win over these. */
+const NOTED: ReadonlySet<string> = new Set<keyof AppSettings>(['onboarded_at', 'plan_safety_ok_at', 'plan_tips_seen_at']);
 
 export const useSettingsStore = create<SettingsState>()((set, get) => ({
   ...DEFAULT_SETTINGS,
@@ -39,13 +44,20 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ ...parseSettings(user?.preferences), unit: user?.unit_system ?? 'metric', loaded: true });
   },
 
-  update: async ({ unit, ...patch }) => {
+  update: async ({ unit, ...patch }, { firstLaunch = false } = {}) => {
     // Optimistic: UI reflects the change immediately; the DB write follows.
     set({ ...patch, ...(unit ? { unit } : {}) });
-    const user = await getLocalUser();
-    await updateRecord('users', await getUserId(), {
-      preferences: mergePreferences(user?.preferences, patch),
-      ...(unit ? { unit_system: unit } : {}),
+    const id = await getUserId();
+    if (!firstLaunch && (unit || Object.keys(patch).some((k) => !NOTED.has(k)))) await deleteMeta('settings_pristine');
+    // Read-merge-write under write()'s lock, so two quick updates can't overwrite each other's preferences.
+    await write(async () => {
+      const user = await getLocalUser();
+      return [
+        await stageUpdate('users', id, {
+          preferences: mergePreferences(user?.preferences, patch),
+          ...(unit ? { unit_system: unit } : {}),
+        }),
+      ];
     });
   },
 }));

@@ -2,21 +2,28 @@ import Constants from 'expo-constants';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import {
+  BACKUP_FILE_PREFIX,
   BACKUP_FORMAT,
   BACKUP_VERSION,
+
   SYNC_TABLES,
   TABLE_SPECS,
+  backupsToDelete,
+  buildFoodCsv,
+  buildWeightCsv,
   buildWorkoutCsv,
   countBackupRows,
   parseBackup,
+
   resolveWrite,
+  toLocalDateKey,
   type BackupFile,
   type BackupTables,
   type SyncTable,
   type TelemetryPointRow,
   type VersionedRow,
 } from '@gym/shared';
-import { db } from '../db/client';
+import { db, withDbLock } from '../db/client';
 import { deleteMeta, getMeta, setMeta } from '../db/meta';
 import { getUserId } from '../db/repositories/user';
 import { fromSqlite, upsertRow } from '../db/rows';
@@ -30,20 +37,18 @@ import { fromSqlite, upsertRow } from '../db/rows';
  *   same LWW/tombstone rules as sync (`resolveWrite`), so restoring an old file can't overwrite
  *   newer local edits, and importing the same file twice is a no-op.
  * - Auto backup: writes to a user-picked folder (persisted SAF permission) after each finished
- *   workout and on app start if the last one is older than a week; keeps the newest few files.
+ *   workout, and once a day when the app opens and something changed; keeps 14 days and one file per month.
  *
  * Restored rows are NOT added to the sync outbox; Phase 8.2 uploads the full local history on first sign-in.
  */
 
-const AUTO_KEEP_FILES = 8;
-const AUTO_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 export const BACKUP_REMINDER_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
-const FILE_PREFIX = 'gymlog-backup-';
+const FILE_PREFIX = BACKUP_FILE_PREFIX;
 
 const appVersion = () => Constants.expoConfig?.version ?? 'unknown';
 const pad = (n: number) => String(n).padStart(2, '0');
 const stamp = (d = new Date()) =>
-  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 
 /* ───────────────────────────── Build ───────────────────────────── */
 
@@ -57,18 +62,19 @@ async function readTables(): Promise<BackupTables> {
 }
 
 export async function buildBackup(): Promise<BackupFile> {
-  const telemetry = await db.getAllAsync<TelemetryPointRow>(
-    'SELECT session_id, recorded_at, lat, lng, altitude_m, heart_rate FROM telemetry_points',
-  );
-  return {
+  const userId = await getUserId();
+  // Locked: no save can land between two table reads, so sets never go into the file without their workout.
+  return withDbLock(async () => ({
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     exported_at: Date.now(),
     app_version: appVersion(),
-    user_id: await getUserId(),
+    user_id: userId,
     tables: await readTables(),
-    telemetry_points: telemetry,
-  };
+    telemetry_points: await db.getAllAsync<TelemetryPointRow>(
+      'SELECT session_id, recorded_at, lat, lng, altitude_m, heart_rate FROM telemetry_points',
+    ),
+  }));
 }
 
 async function markBackedUp(kind: 'shared' | 'automatic') {
@@ -96,9 +102,24 @@ export async function shareBackup(): Promise<void> {
 
 /** Opens the share sheet with a spreadsheet of every logged set. */
 export async function shareWorkoutsCsv(): Promise<void> {
-  const tables = await readTables();
-  const file = writeCacheFile(`gymlog-workouts-${stamp()}.csv`, buildWorkoutCsv(tables));
-  await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', dialogTitle: 'Export workouts (CSV)' });
+  await shareCsv('workouts', 'Export workouts (CSV)', buildWorkoutCsv);
+}
+
+/** Opens the share sheet with a spreadsheet of the food diary. */
+export async function shareFoodCsv(): Promise<void> {
+  await shareCsv('food', 'Export food diary (CSV)', buildFoodCsv);
+}
+
+/** Opens the share sheet with a spreadsheet of the weigh-ins. */
+export async function shareWeightCsv(): Promise<void> {
+  await shareCsv('weight', 'Export body weight (CSV)', buildWeightCsv);
+}
+
+async function shareCsv(name: string, dialogTitle: string, build: (tables: BackupTables) => string): Promise<void> {
+  const { tables } = await buildBackup();
+  // Excel only reads a CSV as UTF-8 when it starts with a byte-order mark.
+  const file = writeCacheFile(`gymlog-${name}-${stamp()}.csv`, `﻿${build(tables)}`);
+  await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', dialogTitle });
 }
 
 /* ───────────────────────────── Restore ───────────────────────────── */
@@ -153,12 +174,16 @@ export interface RestoreStats {
   unchanged: number;
 }
 
+
 /** Merges a validated backup into the local database (single transaction). */
 export async function restoreBackup(backup: BackupFile): Promise<RestoreStats> {
   const localUserId = await getUserId();
   const stats: RestoreStats = { added: 0, updated: 0, unchanged: 0 };
+  /** A fresh install where nobody changed a setting yet; choosing kg or lb on the welcome pages doesn't count. */
+  const untouched = (await getMeta('settings_pristine')) === '1';
+  let tookSettings = false;
 
-  await db.withTransactionAsync(async () => {
+  await withDbLock(() => db.withTransactionAsync(async () => {
     for (const table of SYNC_TABLES) {
       const { strategy } = TABLE_SPECS[table];
       for (const original of backup.tables[table] as (Record<string, unknown> & VersionedRow & { id: string })[]) {
@@ -174,9 +199,9 @@ export async function restoreBackup(backup: BackupFile): Promise<RestoreStats> {
           `SELECT created_at, updated_at, deleted_at FROM ${table} WHERE id = ?`,
           [row.id],
         );
-        // A freshly installed app's user row has never been edited (created_at === updated_at): let the
-        // backup's settings win even though the local row is newer, so units/preferences come back too.
-        const pristineUser = table === 'users' && local !== null && local.created_at === local.updated_at;
+        // On a freshly installed app the backup's settings win even though the local row is newer, so units and
+        // preferences come back too. Settings someone changed on this phone are never replaced by older ones.
+        const pristineUser = table === 'users' && local !== null && (untouched || local.created_at === local.updated_at);
         const decision = pristineUser ? 'update' : resolveWrite({ strategy, op: 'update', existing: local, incoming: row });
         if (decision === 'insert' || decision === 'update') {
           // Skip writes that wouldn't change anything (same updated_at), so re-imports report "unchanged".
@@ -186,6 +211,7 @@ export async function restoreBackup(backup: BackupFile): Promise<RestoreStats> {
           }
           await upsertRow(db, table, row);
           stats[decision === 'insert' ? 'added' : 'updated']++;
+          if (table === 'users') tookSettings = true;
         } else {
           stats.unchanged++;
         }
@@ -199,8 +225,11 @@ export async function restoreBackup(backup: BackupFile): Promise<RestoreStats> {
         [p.session_id, p.recorded_at, p.lat, p.lng, p.altitude_m, p.heart_rate],
       );
     }
-  });
+  }));
 
+  if (tookSettings) await deleteMeta('settings_pristine'); // from now on these are the user's own settings
+  // Restored rows keep their old edit times, so they don't look like a change: make the next automatic backup due.
+  if (stats.added + stats.updated > 0) await deleteMeta('last_auto_backup_at');
   return stats;
 }
 
@@ -246,6 +275,8 @@ export async function chooseAutoBackupFolder(): Promise<boolean> {
   } catch {
     return false; // cancelled
   }
+  // Picking the same folder again (after an error) changes nothing about which files are ours to clear.
+  if (dirUri !== (await getMeta('auto_backup_dir')) || !(await getMeta('auto_backup_since'))) await setMeta('auto_backup_since', stamp());
   await setMeta('auto_backup_dir', dirUri);
   await setMeta('auto_backup_enabled', '1');
   await runAutoBackup({ force: true });
@@ -256,49 +287,99 @@ export async function setAutoBackupEnabled(enabled: boolean): Promise<void> {
   await setMeta('auto_backup_enabled', enabled ? '1' : '0');
 }
 
+/** True when anything that goes into a backup was added, changed or deleted after `since` (null = never backed up). */
+export async function hasUnsavedChanges(since: number | null): Promise<boolean> {
+  for (const table of SYNC_TABLES) {
+    if (await db.getFirstAsync(`SELECT 1 FROM ${table} WHERE updated_at > ? LIMIT 1`, [since ?? 0])) return true;
+  }
+  return false;
+}
+
+let autoBackups: Promise<unknown> = Promise.resolve();
+
 /**
- * Writes a backup to the chosen folder if auto-backup is on and one is due (or `force`).
- * Never throws: failures (folder deleted, permission revoked) are recorded for the UI.
+ * Writes a backup to the chosen folder if auto-backup is on and one is due: the last one is from an earlier day and
+ * something changed since (or `force`). One at a time, so opening the app and finishing a workout together can't
+ * write two files. Never throws: failures (folder deleted, permission revoked) are recorded for the UI.
  */
-export async function runAutoBackup({ force = false } = {}): Promise<boolean> {
+export function runAutoBackup(opts: { force?: boolean } = {}): Promise<boolean> {
+  const run = autoBackups.then(() => autoBackup(opts));
+  autoBackups = run;
+  return run;
+}
+
+/** Clears old automatic backups. Best effort: a file that can't be deleted must not make a good backup look failed. */
+async function pruneBackups(dir: Directory, justWritten: string): Promise<void> {
   try {
-    const [dirUri, enabled, last] = await Promise.all([
+    const since = await getMeta('auto_backup_since');
+    const files = dir.list().filter((e): e is File => e instanceof File);
+    const old = new Set(backupsToDelete(files.map((f) => f.name)));
+    for (const f of files) {
+      if (!old.has(f.name) || f.name === justWritten || (since && f.name < FILE_PREFIX + since)) continue;
+      try {
+        f.delete();
+      } catch {
+        // tried again after the next backup
+      }
+    }
+  } catch {
+    // the folder can't be listed now; tried again after the next backup
+  }
+}
+
+async function autoBackup({ force = false }: { force?: boolean }): Promise<boolean> {
+  let unfinished: File | null = null;
+  try {
+    const [dirUri, enabled, lastAt] = await Promise.all([
       getMeta('auto_backup_dir'),
       getMeta('auto_backup_enabled'),
-      getMeta('last_backup_at'),
+      getMeta('last_auto_backup_at'),
     ]);
     if (!dirUri || enabled !== '1') return false;
-    if (!force && last && Date.now() - Number(last) < AUTO_INTERVAL_MS) return false;
+    const startedAt = Date.now();
+    if (!force) {
+      // A time in the future means the phone's clock was wrong then: ignore it, or backups would stop until that day.
+      const last = lastAt && Number(lastAt) <= startedAt ? Number(lastAt) : null;
+      if (last !== null && toLocalDateKey(new Date(last)) === toLocalDateKey(new Date(startedAt))) return false;
+      if (!(await hasUnsavedChanges(last))) return false;
+    }
 
+    // Built before the folder is touched, so a failure here can't leave an empty file or lose an existing one.
+    const content = JSON.stringify(await buildBackup());
     const dir = new Directory(dirUri);
-    const name = `${FILE_PREFIX}${stamp()}.json`;
-    for (const entry of dir.list()) if (entry instanceof File && entry.name === name) entry.delete();
-    const file = dir.createFile(name, 'application/json');
-    file.write(JSON.stringify(await buildBackup()));
-
-    // Keep only the newest AUTO_KEEP_FILES backups we wrote (names sort chronologically).
-    const ours = dir
-      .list()
-      .filter((e): e is File => e instanceof File && e.name.startsWith(FILE_PREFIX) && e.name.endsWith('.json'))
-      .sort((a, b) => b.name.localeCompare(a.name));
-    for (const old of ours.slice(AUTO_KEEP_FILES)) old.delete();
+    const file = (unfinished = dir.createFile(`${FILE_PREFIX}${stamp()}.json`, 'application/json'));
+    file.write(content);
+    unfinished = null;
 
     await markBackedUp('automatic');
+    // When it started, not when it ended: a change saved meanwhile may not be in the file.
+    await setMeta('last_auto_backup_at', String(startedAt));
     await deleteMeta('auto_backup_error');
+    // Old files go only now, after the new one is written.
+    await pruneBackups(dir, file.name);
     return true;
   } catch (err) {
-    await setMeta('auto_backup_error', `Couldn’t write to the backup folder. Choose it again. (${String(err).slice(0, 120)})`);
+    try {
+      unfinished?.delete(); // half a file would count as that day's newest backup and push out a good one
+    } catch {
+      // nothing more to do
+    }
+    const message = `Couldn’t write to the backup folder. Choose it again. (${String(err).slice(0, 120)})`;
+    await setMeta('auto_backup_error', message).catch(() => undefined); // phone full: must not block later backups
     return false;
   }
 }
 
-/** Show the reminder when the user has finished workouts but no recent backup. */
+/** Show the reminder when there is anything to lose (workouts, food or weigh-ins) but no recent backup. */
 export async function needsBackupReminder(): Promise<boolean> {
   const status = await getBackupStatus();
   if (status.autoEnabled && !status.autoError) return false;
-  if (status.lastBackupAt && Date.now() - status.lastBackupAt < BACKUP_REMINDER_AFTER_MS) return false;
-  const row = await db.getFirstAsync<{ n: number }>(
-    'SELECT COUNT(*) AS n FROM workout_sessions WHERE end_time IS NOT NULL AND deleted_at IS NULL',
+  const age = status.lastBackupAt === null ? Infinity : Date.now() - status.lastBackupAt;
+  if (age >= 0 && age < BACKUP_REMINDER_AFTER_MS) return false; // below 0: saved while the clock was wrong
+  const row = await db.getFirstAsync<{ any_data: number }>(
+    `SELECT EXISTS (SELECT 1 FROM workout_sessions WHERE end_time IS NOT NULL AND deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM food_log_entries WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM body_metrics WHERE deleted_at IS NULL) AS any_data`,
   );
-  return (row?.n ?? 0) > 0;
+  return row?.any_data === 1;
 }

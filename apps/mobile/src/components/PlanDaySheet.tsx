@@ -24,7 +24,7 @@ export function PlanDaySheet({
             onClose();
             onPick(d);
           }}
-          className="rounded-card border border-surface-border bg-surface-raised p-4 active:opacity-80"
+          className="rounded-card border border-surface-border bg-surface-elevated p-4 active:opacity-80"
         >
           <Text className="text-base font-semibold text-ink">{d.name}</Text>
         </Pressable>

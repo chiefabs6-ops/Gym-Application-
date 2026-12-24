@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, BackHandler, Pressable, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
@@ -22,14 +22,16 @@ import type { SessionExerciseView } from '../components/ExerciseFocusCard';
 import { PRBadge } from '../components/PRBadge';
 import { SET_TYPE_STYLE, SetRow, SetTableHeader, type SetViewRow } from '../components/SetRow';
 import { SetTypeSheet } from '../components/SetTypeSheet';
-import { WorkoutConflictSheet } from '../components/WorkoutConflictSheet';
+import { draftLossRequest, WorkoutConflictSheet } from '../components/WorkoutConflictSheet';
 import { WorkoutDetailsSheet, type WorkoutDetails } from '../components/WorkoutDetailsSheet';
 import * as workouts from '../db/repositories/workouts';
 import { useLiveQuery } from '../db/useLiveQuery';
 import { SESSION_PR_SQL, sessionPRs, type SessionSetBests } from '../services/prEngine';
 import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
 import { useSettingsStore, useUnits } from '../state/settingsStore';
-import { cardShadow, colors } from '../theme';
+import { saveFailed } from '../state/toastStore';
+import { colors } from '../theme';
+import { GlowBackground } from '../components/GlowBackground';
 
 interface SessionView extends WorkoutDetails {
   id: string;
@@ -44,11 +46,13 @@ const formatDuration = (ms: number) => {
 
 /** History → one finished workout: full set list, notes, RPE and PRs; edit, repeat or delete it. */
 export default function WorkoutDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, past } = useLocalSearchParams<{ id: string; past?: string }>();
   const sessionId = id ?? '';
   const units = useUnits();
 
-  const [editing, setEditing] = useState(false);
+  /** Just made by "Log a past workout": opens in edit mode, and leaving it empty asks to discard it. */
+  const isNew = past === '1';
+  const [editing, setEditing] = useState(isNew);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [setTypeTarget, setSetTypeTarget] = useState<SetViewRow | null>(null);
@@ -110,7 +114,7 @@ export default function WorkoutDetailScreen() {
   const prCount = Object.keys(prs).length;
 
   const toggleComplete = useCallback(
-    (setId: string, done: boolean) => void workouts.setCompleted(setId, done),
+    (setId: string, done: boolean) => void workouts.setCompleted(setId, done).catch(saveFailed),
     [],
   );
 
@@ -120,15 +124,58 @@ export default function WorkoutDetailScreen() {
     if (gone && router.canGoBack()) router.back();
   }, [gone]);
 
-  const launchRepeat = async () => {
-    await start({ repeatOf: sessionId });
-    router.navigate('/');
+  const nothingLogged = isNew && !loading && !gone && completed.length === 0;
+  const askDiscardEmpty = useCallback(
+    () =>
+      setConfirm({
+        title: 'Discard this workout?',
+        message: 'Nothing is ticked, so there is nothing to save.',
+        confirmLabel: 'Discard',
+        tone: 'destructive',
+        onConfirm: () => void workouts.discardSession(sessionId).catch(saveFailed),
+      }),
+    [sessionId],
+  );
+  // Android Back asks too.
+  useEffect(() => {
+    if (!nothingLogged) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      askDiscardEmpty();
+      return true;
+    });
+    return () => sub.remove();
+  }, [nothingLogged, askDiscardEmpty]);
+
+  // dismissTo, not navigate: this screen sits on top of the tabs, and navigate would open a second set of tabs.
+  const launchRepeat = () =>
+    start({ repeatOf: sessionId })
+      .then(() => router.dismissTo('/'))
+      .catch(saveFailed);
+  const repeat = () => {
+    if (activeSession) setConflictOpen(true);
+    else if (useActiveWorkoutStore.getState().draftOpen)
+      setConfirm(draftLossRequest(session?.title ?? 'Workout', () => void launchRepeat()));
+    else void launchRepeat();
   };
 
   if (loading || gone || !session || session.end_time === null) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-surface">
-        {loading ? <ActivityIndicator color={colors.accent} /> : <Text className="text-ink-subtle">Workout not found.</Text>}
+      <SafeAreaView className="flex-1 items-center justify-center gap-4">
+        <GlowBackground />
+        {loading ? (
+          <ActivityIndicator color={colors.accent} />
+        ) : (
+          <>
+            <Text className="text-ink-subtle">Workout not found.</Text>
+            <Pressable
+              onPress={() => (router.canGoBack() ? router.back() : router.replace('/history'))}
+              className="rounded-xl bg-surface-raised px-6 py-3 active:opacity-70"
+              accessibilityLabel="Back"
+            >
+              <Text className="font-semibold text-ink">Back</Text>
+            </Pressable>
+          </>
+        )}
       </SafeAreaView>
     );
   }
@@ -138,11 +185,12 @@ export default function WorkoutDetailScreen() {
   const finishedSession: WorkoutDetails = { ...session, end_time: session.end_time };
 
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top', 'bottom']}>
+    <SafeAreaView className="flex-1" edges={['top', 'bottom']}>
+      <GlowBackground />
       {/* Header */}
       <View className="flex-row items-center gap-3 border-b border-surface-border px-4 py-3">
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => (nothingLogged ? askDiscardEmpty() : router.back())}
           className="h-10 w-10 items-center justify-center rounded-xl bg-surface-raised active:opacity-70"
           accessibilityLabel="Back"
         >
@@ -160,7 +208,7 @@ export default function WorkoutDetailScreen() {
         </View>
         {editing ? (
           <Pressable
-            onPress={() => setEditing(false)}
+            onPress={() => (nothingLogged ? askDiscardEmpty() : setEditing(false))}
             className="flex-row items-center gap-1.5 rounded-xl bg-accent px-4 py-2.5 active:opacity-80"
           >
             <Check size={16} color={colors.bg} strokeWidth={3} />
@@ -185,7 +233,7 @@ export default function WorkoutDetailScreen() {
         keyboardDismissMode="on-drag"
       >
         {/* Summary */}
-        <View className="rounded-card border border-surface-border bg-surface-raised p-4" style={cardShadow}>
+        <View className="rounded-card border border-surface-border bg-surface-raised border-t-surface-highlight p-4">
           <View className="flex-row gap-2">
             <Stat icon={<Clock size={14} color={colors.muted} />} label="Duration" value={formatDuration(session.end_time - session.start_time)} />
             <Stat icon={<Weight size={14} color={colors.muted} />} label="Volume" value={units.display(volume, 0) || '0'} unit={units.label} />
@@ -208,7 +256,7 @@ export default function WorkoutDetailScreen() {
               className="mt-3 flex-row items-center justify-center gap-2 rounded-xl border border-surface-border py-2.5 active:opacity-70"
             >
               <Pencil size={14} color={colors.muted} />
-              <Text className="text-sm font-medium text-ink-muted">Edit name, duration, RPE & notes</Text>
+              <Text className="text-sm font-medium text-ink-muted">Edit name, date, duration, RPE & notes</Text>
             </Pressable>
           )}
         </View>
@@ -233,7 +281,7 @@ export default function WorkoutDetailScreen() {
                 message: 'Its sets will be deleted from this workout.',
                 confirmLabel: 'Remove exercise',
                 tone: 'destructive',
-                onConfirm: () => void workouts.removeSessionExercise(exercise.id),
+                onConfirm: () => void workouts.removeSessionExercise(exercise.id).catch(saveFailed),
               })
             }
           />
@@ -250,7 +298,7 @@ export default function WorkoutDetailScreen() {
         ) : (
           <View className="mt-2 gap-2">
             <Pressable
-              onPress={() => (activeSession ? setConflictOpen(true) : void launchRepeat())}
+              onPress={repeat}
               className="h-14 flex-row items-center justify-center gap-2 rounded-xl bg-accent active:opacity-80"
             >
               <RotateCcw size={18} color={colors.bg} />
@@ -263,7 +311,7 @@ export default function WorkoutDetailScreen() {
                   message: `“${title}” and its ${completed.length} logged set${completed.length === 1 ? '' : 's'} will be removed from History, charts and PRs. This can’t be undone.`,
                   confirmLabel: 'Delete workout',
                   tone: 'destructive',
-                  onConfirm: () => void workouts.discardSession(sessionId),
+                  onConfirm: () => void workouts.discardSession(sessionId).catch(saveFailed),
                 })
               }
               className="h-12 flex-row items-center justify-center gap-2 rounded-xl border border-settype-failure/30 active:opacity-70"
@@ -280,13 +328,13 @@ export default function WorkoutDetailScreen() {
         onClose={() => setDetailsOpen(false)}
         onSave={(fields) => {
           setDetailsOpen(false);
-          void workouts.updateSessionDetails(sessionId, fields);
+          workouts.updateSessionDetails(sessionId, fields).catch(saveFailed);
         }}
       />
       <ExerciseSelector
         visible={selectorOpen}
         onClose={() => setSelectorOpen(false)}
-        onSelect={(e) => void workouts.addExerciseToSession(sessionId, e.id)}
+        onSelect={(e) => void workouts.addExerciseToSession(sessionId, e.id).catch(saveFailed)}
       />
       <SetTypeSheet set={setTypeTarget} onClose={() => setSetTypeTarget(null)} />
       <ConfirmSheet request={confirm} onClose={() => setConfirm(null)} />
@@ -296,11 +344,11 @@ export default function WorkoutDetailScreen() {
         onClose={() => setConflictOpen(false)}
         onResume={() => {
           setConflictOpen(false);
-          router.navigate('/');
+          router.dismissTo('/');
         }}
         onDiscardAndStart={() => {
           setConflictOpen(false);
-          void discardActive().then(launchRepeat);
+          void discardActive().then(launchRepeat).catch(saveFailed);
         }}
       />
     </SafeAreaView>
@@ -326,15 +374,38 @@ function ExerciseCard({ exercise, supersetLabel, sets, prs, editing, onToggleCom
   const [notes, setNotes] = useState(exercise.notes ?? '');
   useEffect(() => setNotes(exercise.notes ?? ''), [exercise.notes]);
 
+  // Save a typed note on blur, and also when edit mode ends or the card unmounts: on Android, tapping Done or
+  // Back doesn't always blur the input, so relying on onEndEditing alone could drop the note.
+  const latest = useRef({ notes, saved: exercise.notes, id: exercise.id });
+  latest.current = { notes, saved: exercise.notes, id: exercise.id };
+  const commitNotes = () => {
+    const { notes: text, saved, id } = latest.current;
+    if ((text.trim() || null) === saved) return;
+    latest.current.saved = text.trim() || null; // avoid saving the same text twice
+    workouts.updateSessionExerciseNotes(id, text).catch(saveFailed);
+  };
+  useEffect(() => {
+    if (!editing) return;
+    return commitNotes;
+  }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Read-only view lists what was actually done; edit mode shows every set so unticked ones can be fixed.
   const visible = editing ? sets : sets.filter((s) => s.is_completed === 1);
   const skipped = sets.length - sets.filter((s) => s.is_completed === 1).length;
   let working = 0;
+  let warmups = 0;
 
   return (
-    <View className={`rounded-card border bg-surface-raised p-4 ${supersetLabel ? 'border-superset/40' : 'border-surface-border'}`}>
+    <View className={`rounded-card border bg-surface-raised border-t-surface-highlight p-4 ${supersetLabel ? 'border-superset/40' : 'border-surface-border'}`}>
       <View className="mb-3 flex-row items-start gap-3">
-        <View className="flex-1">
+        {/* Not while editing: the tap would leave a half-edited workout. */}
+        <Pressable
+          disabled={editing}
+          onPress={() => router.push(`/exercise/${exercise.exercise_id}`)}
+          className="min-h-11 flex-1 justify-center active:opacity-70"
+          accessibilityRole={editing ? undefined : 'button'}
+          accessibilityLabel={editing ? undefined : `${exercise.name}. Open exercise page`}
+        >
           <Text className="text-lg font-bold text-ink">
             {supersetLabel && <Text className="text-superset">{supersetLabel} </Text>}
             {exercise.name}
@@ -342,7 +413,7 @@ function ExerciseCard({ exercise, supersetLabel, sets, prs, editing, onToggleCom
           <Text className="text-xs capitalize text-ink-subtle">
             {exercise.primary_muscle.replace('_', ' ')} · {exercise.equipment}
           </Text>
-        </View>
+        </Pressable>
         {editing && (
           <Pressable
             onPress={onRemove}
@@ -359,9 +430,8 @@ function ExerciseCard({ exercise, supersetLabel, sets, prs, editing, onToggleCom
         <TextInput
           value={notes}
           onChangeText={setNotes}
-          onEndEditing={() => {
-            if ((notes.trim() || null) !== exercise.notes) void workouts.updateSessionExerciseNotes(exercise.id, notes);
-          }}
+          onEndEditing={commitNotes}
+          maxLength={2000}
           placeholder="Notes for this exercise"
           placeholderTextColor={colors.faint}
           multiline
@@ -380,7 +450,7 @@ function ExerciseCard({ exercise, supersetLabel, sets, prs, editing, onToggleCom
                 key={s.id}
                 set={s}
                 trackingType={exercise.tracking_type}
-                workingNumber={s.set_type === 'warmup' ? 0 : ++working}
+                workingNumber={s.set_type === 'warmup' ? ++warmups : ++working}
                 prKinds={prs[s.id]}
                 showPrevious={false}
                 onToggleComplete={onToggleComplete}
@@ -389,7 +459,7 @@ function ExerciseCard({ exercise, supersetLabel, sets, prs, editing, onToggleCom
             ))}
           </View>
           <Pressable
-            onPress={() => void workouts.addSet(exercise.id)}
+            onPress={() => void workouts.addSet(exercise.id).catch(saveFailed)}
             className="mt-3 flex-row items-center justify-center gap-2 rounded-xl bg-surface-elevated py-3 active:opacity-70"
           >
             <Plus size={16} color={colors.ink} />

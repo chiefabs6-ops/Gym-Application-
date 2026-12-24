@@ -40,7 +40,7 @@ export const LOWER_IS_BETTER: ReadonlySet<PRKind> = new Set<PRKind>(['min_assist
 /**
  * Epley one-rep max: 1RM = weight * (1 + reps / 30).
  * NOTE: the mobile PR engine mirrors setMetrics() in SQL (apps/mobile/src/services/prEngine.ts:
- * BEST_COLUMNS). Keep them in sync.
+ * bestColumns). Keep them in sync.
  */
 export function epley1RM(weightKg: number, reps: number): number {
   if (weightKg <= 0 || reps <= 0) return 0;

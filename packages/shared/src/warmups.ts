@@ -18,13 +18,20 @@ export const COMPOUND_RAMP: readonly WarmupStep[] = [
 ];
 export const ISOLATION_RAMP: readonly WarmupStep[] = [{ pct: 0.5, reps: 10 }];
 
-/** Canonical multi-joint lifts that aren't barbell-based (barbell lifts always count as compound). */
-const EXTRA_COMPOUNDS = new Set(
-  [2, 16, 41, 42].map((n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`), // incline DB, leg press, shoulder presses
-);
+const canonicalIds = (ids: number[]) => new Set(ids.map((n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`));
 
+/**
+ * Canonical multi-joint lifts that aren't barbell-based (barbell lifts always count as compound): incline DB press,
+ * leg press, shoulder presses, DB bench, DB row, lunge, split squat, goblet squat, machine chest press, DB Romanian
+ * deadlift.
+ */
+const EXTRA_COMPOUNDS = canonicalIds([2, 16, 41, 42, 47, 48, 49, 50, 57, 58, 60]);
+/** Stored as barbell, but an EZ bar is lighter than 20 kg and these are single-joint lifts (skull crusher, preacher curl). */
+const EZ_BAR = canonicalIds([14, 62]);
+
+const isBarbell = (exerciseId: string, equipment: Equipment) => equipment === 'barbell' && !EZ_BAR.has(exerciseId);
 export const isCompound = (exerciseId: string, equipment: Equipment) =>
-  equipment === 'barbell' || EXTRA_COMPOUNDS.has(exerciseId);
+  isBarbell(exerciseId, equipment) || EXTRA_COMPOUNDS.has(exerciseId);
 
 export interface WarmupSet {
   weight_kg: number;
@@ -43,12 +50,12 @@ export function generateWarmups(opts: {
   unit: UnitSystem;
   plates?: PlateProfile;
 }): WarmupSet[] {
-  const { workingKg, equipment, unit, plates } = opts;
+  const { workingKg, exerciseId, equipment, unit, plates } = opts;
   if (!workingKg || workingKg <= 0) return [];
-  const ramp = isCompound(opts.exerciseId, equipment) ? COMPOUND_RAMP : ISOLATION_RAMP;
+  const ramp = isCompound(exerciseId, equipment) ? COMPOUND_RAMP : ISOLATION_RAMP;
   const step = unit === 'imperial' ? lbToKg(5) : 2.5;
   const round = (kg: number) =>
-    equipment === 'barbell' && plates ? computePlates(kg, plates).totalKg : Math.max(step, Math.round(kg / step) * step);
+    isBarbell(exerciseId, equipment) && plates ? computePlates(kg, plates).totalKg : Math.max(step, Math.round(kg / step) * step);
 
   const out: WarmupSet[] = [];
   for (const { pct, reps } of ramp) {

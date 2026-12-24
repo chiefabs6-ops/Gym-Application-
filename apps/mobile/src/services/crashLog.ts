@@ -20,20 +20,32 @@ export interface CrashEntry {
 
 const logFile = () => new File(Paths.document, FILE_NAME);
 
-export async function readCrashLog(): Promise<CrashEntry[]> {
+/** One damaged line (app killed mid-write) must not hide the other entries. */
+function parseLine(line: string): CrashEntry[] {
   try {
-    const f = logFile();
-    if (!f.exists) return [];
-    return (await f.text())
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as CrashEntry);
+    return [JSON.parse(line) as CrashEntry];
   } catch {
     return [];
   }
 }
 
-/** Never throws: logging a crash must not cause another one. */
+function readEntries(): CrashEntry[] {
+  try {
+    const f = logFile();
+    return f.exists ? f.textSync().split('\n').filter(Boolean).flatMap(parseLine) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function readCrashLog(): Promise<CrashEntry[]> {
+  return readEntries();
+}
+
+/**
+ * Never throws: logging a crash must not cause another one. The file is written before this returns (no await):
+ * after a fatal error Android closes the app straight away, so anything asynchronous would be lost.
+ */
 export async function recordCrash(error: unknown, where: string): Promise<void> {
   try {
     const err = error instanceof Error ? error : new Error(String(error));
@@ -44,7 +56,7 @@ export async function recordCrash(error: unknown, where: string): Promise<void> 
       stack: err.stack?.split('\n').slice(0, 15).join('\n'),
       appVersion: Constants.expoConfig?.version ?? 'unknown',
     };
-    const entries = [...(await readCrashLog()), entry].slice(-MAX_ENTRIES);
+    const entries = [...readEntries(), entry].slice(-MAX_ENTRIES);
     const f = logFile();
     if (!f.exists) f.create();
     f.write(entries.map((e) => JSON.stringify(e)).join('\n') + '\n');

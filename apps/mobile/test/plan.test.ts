@@ -71,9 +71,19 @@ const DAYS = ['push', 'pull', 'cardio'];
 /** Finished workout counted as `day` (optionally from a routine). */
 async function doDay(day: string | null, templateId?: string) {
   const id = await workouts.startSession({ templateId: templateId ?? null, draft: templateId ? undefined : [te(BENCH)], planDayId: day });
+  const set = await db.getFirstAsync<{ id: string }>('SELECT s.id FROM sets s JOIN session_exercises se ON se.id = s.session_exercise_id WHERE se.session_id = ? LIMIT 1', [id]);
+  await workouts.setCompleted(set!.id, true); // with nothing ticked it wouldn't count
   await workouts.finishSession(id);
   return id;
 }
+
+describe('discarding an empty workout', () => {
+  it('leaves the plan on the same day', async () => {
+    const id = await workouts.startSession({ draft: [te(BENCH)], planDayId: 'push' });
+    await workouts.discardSession(id);
+    expect(await lastPlanDayId(['push', 'pull'])).toBeNull();
+  });
+});
 
 describe('lastPlanDayId', () => {
   it('is null with no history', async () => {

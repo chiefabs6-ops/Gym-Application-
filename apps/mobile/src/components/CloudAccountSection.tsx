@@ -28,7 +28,7 @@ export function CloudAccountSection() {
 
   return (
     <View className="gap-4">
-      <View className="gap-2 rounded-card border border-surface-border bg-surface-raised p-4">
+      <View className="gap-2 rounded-card border border-surface-border bg-surface-raised border-t-surface-highlight p-4">
         <View className="flex-row items-center justify-between">
           <Text className="font-semibold text-ink">Sync</Text>
           {status.syncing ? (
@@ -86,7 +86,7 @@ function AuthForm({ onSignedIn }: { onSignedIn: () => void }) {
   };
 
   return (
-    <View className="gap-3 rounded-card border border-surface-border bg-surface-raised p-4">
+    <View className="gap-3 rounded-card border border-surface-border bg-surface-raised border-t-surface-highlight p-4">
       <Text className="font-semibold text-ink">Sign in to back up and sync</Text>
       <Text className="text-xs text-ink-muted">Everything works offline. Workouts logged now sync after you sign in.</Text>
       <TextInput

@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ChevronDown } from 'lucide-react-native';
 import {
   ACTIVITY_LABELS,
   ACTIVITY_LEVELS,
   GAIN_RATES_KG,
   LOSE_RATES_KG,
   MIN_KCAL,
+  TARGET_MAX,
   cmToFeetInches,
   feetInchesToCm,
   kgToLb,
@@ -15,14 +17,18 @@ import {
   type BodyProfile,
   type Goal,
   type GoalKind,
+  type OverrideCheck,
   type Sex,
   type Targets,
   type UnitSystem,
 } from '@gym/shared';
 import { colors } from '../../theme';
+import { saveFailed } from '../../state/toastStore';
 import { BottomSheet } from '../BottomSheet';
 import { SegmentedControl } from '../SegmentedControl';
+import { DatePickerSheet } from '../food/DatePickerSheet';
 import { Dropdown } from '../food/Dropdown';
+import { formatDayKey } from '../food/dayLabel';
 
 function Field({ label, value, onChange, numeric = true, placeholder, row }: { row?: boolean; label: string; value: string; onChange: (t: string) => void; numeric?: boolean; placeholder?: string }) {
   return (
@@ -50,12 +56,13 @@ function SaveButton({ disabled, label = 'Save', onPress }: { disabled: boolean; 
   );
 }
 
-/** + Log weight (today), or fix / delete an existing weigh-in when `initial` is given. */
+/** + Log weight (today or an earlier day), or fix / move / delete an existing weigh-in when `initial` is given. */
 export function LogWeightSheet({
   visible,
   unit,
   toKg,
   initial,
+  initialDate,
   onSave,
   onDelete,
   onClose,
@@ -65,38 +72,62 @@ export function LogWeightSheet({
   toKg: (v: number) => number;
   /** Editing: the weigh-in's value already in the user's unit. */
   initial?: string;
+  /** Editing: the weigh-in's day. */
+  initialDate?: string;
   onSave: (kg: number, localDate: string) => void;
   onDelete?: () => void;
   onClose: () => void;
 }) {
   const [value, setValue] = useState('');
+  const [date, setDate] = useState(() => toLocalDateKey(new Date()));
+  const [picking, setPicking] = useState(false);
   useEffect(() => {
-    if (visible) setValue(initial ?? '');
-  }, [visible, initial]);
+    if (!visible) return;
+    setValue(initial ?? '');
+    setDate(initialDate ?? toLocalDateKey(new Date()));
+    setPicking(false);
+  }, [visible, initial, initialDate]);
   const v = parseDecimal(value);
   const kg = v === null ? null : toKg(v);
   const invalid = kg === null || kg < 20 || kg > 400;
   return (
-    <BottomSheet visible={visible} onClose={onClose} avoidKeyboard className="px-5 pb-8 pt-3">
-      <View className="mb-4 h-1 w-10 self-center rounded-full bg-surface-border" />
-      <View className="gap-4">
-        <Text className="text-xl font-bold text-ink">{initial ? 'Edit weigh-in' : 'Log weight'}</Text>
-        <Field label={`Weight${initial ? '' : ' today'} (${unit === 'imperial' ? 'lb' : 'kg'})`} value={value} onChange={setValue} />
-        <SaveButton
-          disabled={invalid}
-          onPress={() => {
-            if (kg === null) return;
-            onSave(kg, toLocalDateKey(new Date()));
-            onClose();
-          }}
-        />
-        {onDelete && (
-          <Pressable onPress={onDelete} className="h-12 items-center justify-center rounded-xl bg-surface-elevated active:opacity-80">
-            <Text className="font-semibold text-settype-failure">Delete weigh-in</Text>
+    <>
+      <BottomSheet visible={visible} onClose={onClose} avoidKeyboard className="px-5 pb-8 pt-3">
+        <View className="mb-4 h-1 w-10 self-center rounded-full bg-surface-border" />
+        <View className="gap-4">
+          <Text className="text-xl font-bold text-ink">{initial ? 'Edit weigh-in' : 'Log weight'}</Text>
+          <Pressable
+            onPress={() => setPicking(true)}
+            accessibilityLabel={`Day: ${formatDayKey(date)}. Tap to change`}
+            className="min-h-[48px] flex-row items-center justify-between rounded-xl bg-surface-elevated px-3 active:opacity-80"
+          >
+            <Text className="text-base text-ink">{formatDayKey(date)}</Text>
+            <ChevronDown size={18} color={colors.muted} />
           </Pressable>
-        )}
-      </View>
-    </BottomSheet>
+          <Field label={`Weight (${unit === 'imperial' ? 'lb' : 'kg'})`} value={value} onChange={setValue} />
+          <SaveButton
+            disabled={invalid}
+            onPress={() => {
+              if (kg === null) return;
+              onSave(kg, date);
+              onClose();
+            }}
+          />
+          {onDelete && (
+            <Pressable onPress={onDelete} className="h-12 items-center justify-center rounded-xl bg-surface-elevated active:opacity-80">
+              <Text className="font-semibold text-settype-failure">Delete weigh-in</Text>
+            </Pressable>
+          )}
+        </View>
+      </BottomSheet>
+      <DatePickerSheet
+        visible={visible && picking}
+        value={date}
+        maxKey={toLocalDateKey(new Date())}
+        onPick={setDate}
+        onClose={() => setPicking(false)}
+      />
+    </>
   );
 }
 
@@ -217,7 +248,7 @@ export function ProfileGoalSheet({
 
 const TARGET_LABELS: Record<keyof Targets, string> = { kcal: 'Calories (kcal)', protein_g: 'Protein (g)', carbs_g: 'Carbs (g)', fat_g: 'Fat (g)' };
 
-/** Hand-edit one target (spec §8.2). Calories below the minimum and macros that add up below it are refused. */
+/** Hand-edit one target (spec §8.2). Refused: calories below the minimum, and macros that can't add up to the calories. */
 export function TargetEditSheet({
   target,
   current,
@@ -228,7 +259,7 @@ export function TargetEditSheet({
   target: keyof Targets | null;
   current: Targets | null;
   sex: Sex;
-  onSave: (key: keyof Targets, value: number) => Promise<{ ok: true } | { ok: false; kcal: number; min: number }>;
+  onSave: (key: keyof Targets, value: number) => Promise<OverrideCheck>;
   onClose: () => void;
 }) {
   const [value, setValue] = useState('');
@@ -239,6 +270,7 @@ export function TargetEditSheet({
   }, [target, current]);
   const v = parseDecimal(value);
   const belowMin = target === 'kcal' && v !== null && v < MIN_KCAL[sex];
+  const aboveMax = target !== null && v !== null && v > TARGET_MAX[target];
   return (
     <BottomSheet visible={target !== null} onClose={onClose} avoidKeyboard className="px-5 pb-8 pt-3">
       <View className="mb-4 h-1 w-10 self-center rounded-full bg-surface-border" />
@@ -247,15 +279,25 @@ export function TargetEditSheet({
           <Text className="text-xl font-bold text-ink">Edit {TARGET_LABELS[target].replace(/ \(.+\)/, '').toLowerCase()} target</Text>
           <Field label={TARGET_LABELS[target]} value={value} onChange={setValue} />
           {belowMin && <Text className="text-xs text-settype-failure">Minimum {MIN_KCAL[sex].toLocaleString()} kcal</Text>}
+          {aboveMax && (
+            <Text className="text-xs text-settype-failure">
+              Maximum {TARGET_MAX[target].toLocaleString()} {target === 'kcal' ? 'kcal' : 'g'}
+            </Text>
+          )}
           {error && <Text className="text-xs text-settype-failure">{error}</Text>}
           <SaveButton
-            disabled={v === null || belowMin}
+            disabled={v === null || belowMin || aboveMax}
             onPress={() => {
               if (v === null) return;
               void onSave(target, v).then((r) => {
-                if (r.ok) onClose();
-                else setError(`Your macros add up to ${r.kcal.toLocaleString()} kcal, below your minimum of ${r.min.toLocaleString()} kcal.`);
-              });
+                if (r.ok) return onClose();
+                const sum = Math.round(r.kcal).toLocaleString();
+                setError(
+                  'min' in r
+                    ? `Your macros add up to ${sum} kcal, below your minimum of ${r.min.toLocaleString()} kcal.`
+                    : `The macros you set add up to ${sum} kcal. The most they can be is ${Math.round(r.max).toLocaleString()} kcal.`,
+                );
+              }).catch(saveFailed);
             }}
           />
         </View>

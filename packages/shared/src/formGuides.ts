@@ -437,6 +437,248 @@ const byName: Record<string, FormGuide> = {
     ],
     avoid: ['Shrugging the shoulders', 'Locking the elbows hard', 'Letting the cables yank you back'],
   },
+  'Bench Press (Dumbbell)': {
+    steps: [
+      'Sit with the dumbbells on your thighs, then lie back with them',
+      'Feet flat, shoulder blades back and down',
+      'Start with the dumbbells over your chest, arms straight',
+      'Lower to the sides of your chest, elbows about 45° from your body',
+      'Press up and slightly in',
+    ],
+    avoid: ['Elbows flared straight out to 90°', 'Bouncing at the bottom', 'Wrists bending back'],
+  },
+  'Bent Over Row (Dumbbell)': {
+    steps: [
+      'Dumbbell in each hand, knees soft, hinge to about 45°',
+      'Flat back, arms hanging straight down',
+      'Pull your elbows back past your ribs',
+      'Squeeze your shoulder blades together at the top',
+      'Lower slowly until the arms are straight',
+    ],
+    avoid: ['Rounding the back', 'Jerking the weight up with your hips', 'Shrugging toward the ears'],
+  },
+  'Walking Lunge (Dumbbell)': {
+    steps: [
+      'Stand tall, a dumbbell in each hand at your sides',
+      'Take a long step forward',
+      'Lower until the back knee is just above the floor',
+      'Push through the front foot and step into the next lunge',
+      'Keep your chest up and your steps steady',
+    ],
+    avoid: ['Steps too short, so the front heel lifts', 'Front knee falling inward', 'Banging the back knee on the floor'],
+  },
+  'Bulgarian Split Squat (Dumbbell)': {
+    steps: [
+      'Stand a long step in front of a bench, a dumbbell in each hand',
+      'Rest the top of your back foot on the bench',
+      'Lower straight down until the front thigh is about level',
+      'Push through the whole front foot to stand up',
+      'Do all reps on one leg, then switch',
+    ],
+    avoid: ['Pushing off with the back foot', 'Front knee falling inward', 'Standing too close to the bench'],
+  },
+  'Front Squat (Barbell)': {
+    steps: [
+      'Bar on the front of your shoulders, close to your throat',
+      'Elbows high, upper arms about level, fingers holding the bar lightly',
+      'Feet about shoulder-width, toes slightly out, brace',
+      'Sit straight down, knees in line with your toes, chest up',
+      'Drive up through the whole foot, elbows first',
+    ],
+    avoid: ['Elbows dropping, so the bar rolls forward', 'Upper back rounding', 'Heels lifting off the floor'],
+  },
+  'Seated Leg Curl (Machine)': {
+    steps: [
+      'Line your knees up with the pivot of the machine',
+      'Ankle pad just above your heels, thigh pad snug',
+      'Pull your heels down and back under the seat',
+      'Hold for a moment, then return slowly until almost straight',
+    ],
+    avoid: ['Hips sliding forward in the seat', 'Letting the weight fly back up', 'Half reps'],
+  },
+  'Face Pull (Cable)': {
+    steps: [
+      'Rope on a pulley at face height or a little higher, step back',
+      'Arms straight in front, chest up, core braced',
+      'Pull the rope toward your face, elbows high and wide',
+      'Finish with your hands beside your ears',
+      'Return slowly until the arms are straight',
+    ],
+    avoid: ['Too much weight, so you lean back', 'Elbows dropping (turns into a row)', 'Pushing the head forward'],
+  },
+  'Chin Up': {
+    steps: [
+      'Grip the bar shoulder-width, palms facing you',
+      'Hang with straight arms, then pull the shoulders down',
+      'Pull your elbows down until your chin is over the bar',
+      'Lower slowly to straight arms',
+    ],
+    avoid: ['Swinging or kicking the legs', 'Half reps at the bottom', 'Reaching with the chin to clear the bar'],
+  },
+  'Shrug (Dumbbell)': {
+    steps: [
+      'Stand tall, a dumbbell in each hand at your sides',
+      'Arms straight, core braced',
+      'Lift your shoulders straight up toward your ears',
+      'Hold for a moment, then lower all the way down',
+    ],
+    avoid: ['Rolling the shoulders', 'Bending the elbows to help', 'Bouncing with the knees'],
+  },
+  'Assisted Pull Up (Machine)': {
+    steps: [
+      'Pick the help you need: more weight makes it easier',
+      'Hold the handles, then put your knees on the pad',
+      'Start with straight arms, shoulders pulled down',
+      'Pull your elbows down until your chin is over the handles',
+      'Lower slowly to straight arms',
+    ],
+    avoid: ['Letting the pad spring up when you get off', 'Half reps', 'Bouncing on the pad'],
+  },
+  'Goblet Squat (Dumbbell)': {
+    steps: [
+      'Hold one dumbbell upright against your chest with both hands',
+      'Feet about shoulder-width, toes slightly out',
+      'Sit down between your knees, chest up',
+      'Go as deep as you can with a flat back',
+      'Push the floor away to stand up',
+    ],
+    avoid: ['Dumbbell drifting away from the chest', 'Knees falling inward', 'Heels lifting off the floor'],
+  },
+  'Chest Press (Machine)': {
+    steps: [
+      'Seat height so the handles are level with mid-chest',
+      'Back flat on the pad, shoulder blades back and down',
+      'Press forward until the arms are almost straight',
+      'Return slowly until you feel a chest stretch',
+    ],
+    avoid: ['Shoulders rolling forward', 'Letting the weights slam between reps', 'Lifting your back off the pad'],
+  },
+  'Seated Row (Machine)': {
+    steps: [
+      'Seat height so the handles are level with your lower chest',
+      'Chest against the pad, feet flat',
+      'Pull your elbows straight back',
+      'Squeeze your shoulder blades together',
+      'Return slowly until the arms are straight',
+    ],
+    avoid: ['Chest leaving the pad', 'Shrugging toward the ears', 'Letting the weight pull you forward'],
+  },
+  'Romanian Deadlift (Dumbbell)': {
+    steps: [
+      'Stand tall, dumbbells in front of your thighs',
+      'Knees slightly bent; keep that bend the whole rep',
+      'Push your hips back, dumbbells close to your legs',
+      'Stop when you feel a stretch in the back of your thighs',
+      'Drive the hips forward to stand up',
+    ],
+    avoid: ['Rounding the back', 'Bending the knees more (turns into a squat)', 'Dumbbells drifting away from the legs'],
+  },
+  'Overhead Triceps Extension (Cable)': {
+    steps: [
+      'Rope on a low pulley, turn away from the machine',
+      'Hands behind your head, elbows pointing forward and up',
+      'Step forward into a split stance, core braced',
+      'Straighten the arms without moving the upper arms',
+      'Return slowly until you feel a stretch',
+    ],
+    avoid: ['Elbows flaring wide', 'Arching the lower back', 'Moving the upper arms to help'],
+  },
+  'Preacher Curl (EZ Bar)': {
+    steps: [
+      'Seat height so your armpits rest on top of the pad',
+      'Hold the angled part of the bar, palms up',
+      'Curl up without lifting your upper arms off the pad',
+      'Lower slowly until the arms are almost straight',
+    ],
+    avoid: ['Dropping fast at the bottom (hard on the elbows)', 'Shoulders rolling forward', 'Lifting off the seat to help'],
+  },
+  'Hip Abduction (Machine)': {
+    steps: [
+      'Sit back with the pads on the outside of your knees',
+      'Hold the handles, core braced',
+      'Push your knees apart as far as is comfortable',
+      'Hold for a moment, then return slowly',
+    ],
+    avoid: ['Letting the weights slam', 'Swinging your upper body', 'Going so heavy you only move a little'],
+  },
+  'Hip Adduction (Machine)': {
+    steps: [
+      'Set the start width to a light stretch, not more',
+      'Sit back with the pads on the inside of your knees',
+      'Squeeze your knees together',
+      'Hold for a moment, then open slowly',
+    ],
+    avoid: ['Starting too wide', 'Letting the weight pull your legs open fast', 'Lifting off the seat'],
+  },
+  'Seated Calf Raise (Machine)': {
+    steps: [
+      'Balls of your feet on the platform, pad just above the knees',
+      'Release the safety and lower your heels for a stretch',
+      'Push up onto your toes as high as you can',
+      'Hold for a moment, then lower slowly',
+      'Put the safety back before you get out',
+    ],
+    avoid: ['Bouncing at the bottom', 'Half reps', 'Pulling on the handles to help'],
+  },
+  'Cable Crunch (Cable)': {
+    steps: [
+      'Rope on a high pulley, kneel facing the machine',
+      'Hold the rope beside your head, hips still',
+      'Curl your ribs down toward your hips',
+      'Breathe out and squeeze your abs',
+      'Come back up slowly without leaning back',
+    ],
+    avoid: ['Pulling with the arms', 'Sitting back onto your heels', 'Bending at the hips with a straight back'],
+  },
+  'Back Extension': {
+    steps: [
+      'Pad just below your hip bones, feet locked in',
+      'Arms crossed on your chest, back flat',
+      'Bend at the hips and lower under control',
+      'Squeeze your glutes to come up',
+      'Stop when your body is in a straight line',
+    ],
+    avoid: ['Leaning back past a straight line', 'Swinging up fast', 'Pad so high that your hips can’t bend'],
+  },
+  'Bodyweight Squat': {
+    steps: [
+      'Feet about shoulder-width, toes slightly out',
+      'Arms in front of you for balance',
+      'Sit back and down, chest up',
+      'Go down until the thighs are about level, or as deep as is comfortable',
+      'Push the floor away to stand up',
+    ],
+    avoid: ['Knees falling inward', 'Heels lifting off the floor', 'Rounding the back'],
+  },
+  'Glute Bridge': {
+    steps: [
+      'Lie on your back, knees bent, feet flat and hip-width',
+      'Press your lower back gently into the floor',
+      'Push through your heels and lift your hips',
+      'Squeeze your glutes in a straight line from knees to shoulders',
+      'Lower slowly',
+    ],
+    avoid: ['Arching the lower back at the top', 'Feet too far away', 'Knees falling apart or inward'],
+  },
+  'Row (Resistance Band)': {
+    steps: [
+      'Fix the band to something solid at chest height',
+      'Step back until the band is tight with straight arms',
+      'Stand tall, knees soft, core braced',
+      'Pull your elbows back past your ribs',
+      'Return slowly; keep the band under control',
+    ],
+    avoid: ['Using a worn band or a loose anchor', 'Leaning back to pull', 'Shrugging toward the ears'],
+  },
+  'Side Plank': {
+    steps: [
+      'Lie on your side, elbow under your shoulder',
+      'Stack your feet, or put one in front for balance',
+      'Lift your hips until your body is in a straight line',
+      'Hold and keep breathing, then switch sides',
+    ],
+    avoid: ['Hips sagging', 'Shoulder sinking toward the ear', 'Rolling the chest toward the floor'],
+  },
 };
 
 /** Guides keyed by canonical exercise id. */

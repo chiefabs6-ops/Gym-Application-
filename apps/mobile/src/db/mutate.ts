@@ -1,5 +1,5 @@
 import { TABLE_SPECS, type MutationOp, type SyncRow, type SyncTable } from '@gym/shared';
-import { db } from './client';
+import { db, withDbLock } from './client';
 import { newId } from './ids';
 import { fromSqlite, upsertRow } from './rows';
 import { CLOUD_SYNC_ENABLED } from '../config';
@@ -50,17 +50,13 @@ export async function stageDelete(table: SyncTable, id: string): Promise<StagedM
   return { table, op: 'delete', row: { ...current, deleted_at: ts, updated_at: ts } };
 }
 
-let writeChain: Promise<unknown> = Promise.resolve();
-
 /**
  * Serialises every read-modify-write. stageUpdate/stageDelete read the current row, so two
  * concurrent writes to one row (e.g. a weight edit on blur + tapping ✓) would otherwise
  * lose an update. `build` runs under the lock and must not call write() itself.
  */
 export function write(build: () => Promise<(StagedMutation | null)[]> | (StagedMutation | null)[]): Promise<void> {
-  const run = writeChain.then(async () => commitUnlocked(await build()));
-  writeChain = run.catch(() => undefined);
-  return run;
+  return withDbLock(async () => commitUnlocked(await build()));
 }
 
 /** Commits mutations that need no read (pure creates). Prefer write() when staging reads rows. */

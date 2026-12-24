@@ -51,6 +51,19 @@ export const normaliseBarcode = (code: string) => {
   return digits.length === 12 ? `0${digits}` : digits;
 };
 
+/** UPC-E (8 digits on small US packs) is a squeezed UPC-A. Databases list the full code, so expand it. */
+export function expandUpcE(code: string): string {
+  const d = code.replace(/\D/g, '');
+  if (d.length !== 8) return d;
+  const [system, body, last, check] = [d[0]!, d.slice(1, 6), d[6]!, d[7]!];
+  const middle =
+    last <= '2' ? `${body.slice(0, 2)}${last}0000${body.slice(2)}`
+    : last === '3' ? `${body.slice(0, 3)}00000${body.slice(3)}`
+    : last === '4' ? `${body.slice(0, 4)}00000${body.slice(4)}`
+    : `${body}0000${last}`;
+  return `${system}${middle}${check}`;
+}
+
 /* ───────────────────────────── Logging ───────────────────────────── */
 
 export async function logFood(p: { ref: FoodRef; name: string; per100: Nutrients; serving: Serving; servings: number; meal: Meal; localDate: string }): Promise<string> {
@@ -120,17 +133,27 @@ async function liveEntries(ids: string[]): Promise<FoodLogEntryRow[]> {
 }
 
 /** New entries with the same amounts and snapshots on another day / meal (leftover portions become plain entries). */
-export async function copyEntries(ids: string[], to: { localDate: string; meal: Meal }): Promise<void> {
+export async function copyEntries(ids: string[], to: { localDate: string; meal: Meal }): Promise<string[]> {
   const source = await liveEntries(ids);
   const now = Date.now();
-  await commit(
-    source.map((e, i) => {
-      const { id: _id, created_at: _c, updated_at: _u, deleted_at: _d, ...fields } = e;
-      // A leftover portion is copied as a normal recipe entry: same calories, takes nothing from the batch.
-      const unbatched = e.batch_id ? { kind: 'recipe' as const, batch_id: null } : {};
-      return stageCreate('food_log_entries', { ...fields, ...unbatched, local_date: to.localDate, meal: to.meal, logged_at: now + i });
-    }),
+  const staged = source.map((e, i) => {
+    const { id: _id, created_at: _c, updated_at: _u, deleted_at: _d, ...fields } = e;
+    // A leftover portion is copied as a normal recipe entry: same calories, takes nothing from the batch.
+    const unbatched = e.batch_id ? { kind: 'recipe' as const, batch_id: null } : {};
+    return stageCreate('food_log_entries', { ...fields, ...unbatched, local_date: to.localDate, meal: to.meal, logged_at: now + i });
+  });
+  await commit(staged);
+  return staged.map((s) => s.row.id);
+}
+
+/** What one meal of one day holds (for "Same as yesterday"), or null when it's empty. */
+export async function mealOn(localDate: string, meal: Meal): Promise<{ ids: string[]; names: string; kcal: number } | null> {
+  const rows = await db.getAllAsync<{ id: string; name: string; kcal: number }>(
+    `SELECT id, name, kcal FROM food_log_entries WHERE local_date = ? AND meal = ? AND deleted_at IS NULL ORDER BY logged_at, rowid`,
+    [localDate, meal],
   );
+  if (rows.length === 0) return null;
+  return { ids: rows.map((r) => r.id), names: rows.map((r) => r.name).join(', '), kcal: rows.reduce((s, r) => s + r.kcal, 0) };
 }
 
 /* ───────────────────────────── Saved meals ───────────────────────────── */
@@ -197,13 +220,14 @@ async function foodEntriesSince(fromKey: string, toKey: string, meal: Meal | nul
   return db.getAllAsync<EntryRow>(
     `SELECT * FROM food_log_entries
      WHERE deleted_at IS NULL AND kind IN ('food', 'builtin') AND serving_label IS NOT NULL
+       AND (food_id IS NULL OR food_id NOT IN (SELECT id FROM foods WHERE archived_at IS NOT NULL OR deleted_at IS NOT NULL))
        AND local_date >= ? AND local_date <= ? ${meal ? 'AND meal = ?' : ''}
      ORDER BY local_date DESC, logged_at DESC, rowid DESC`,
     meal ? [fromKey, toKey, meal] : [fromKey, toKey],
   );
 }
 
-/** Foods logged in this meal in the last 30 days, newest first, one row per food (its latest amount). */
+/** Foods logged in this meal in the last 30 days, newest first, one row per food (its latest amount). Not deleted ones. */
 export async function recentFoods(meal: Meal, todayKey: string): Promise<RecentFood[]> {
   const seen = new Set<string>();
   const out: RecentFood[] = [];
@@ -372,12 +396,20 @@ export async function recentFoodHit(r: RecentFood): Promise<LocalFoodHit> {
   return { ref: r.ref, name: r.name, brand: null, basis: 'g', servings: [r.serving], per100 };
 }
 
-/** Rename a saved meal and keep only the items at `keepItems` (indexes). At least one item must stay. */
-export async function updateSavedMeal(id: string, p: { name: string; keepItems: number[] }): Promise<void> {
+/**
+ * Rename a saved meal and keep only the items listed (by index), each with its new number of servings; grams follow
+ * (servings × the item's old grams per serving). At least one item must stay and servings must be above 0.
+ */
+export async function updateSavedMeal(id: string, p: { name: string; items: { index: number; servings: number }[] }): Promise<void> {
   await write(async () => {
     const meal = await getRecord('saved_meals', id);
     if (!meal) return [];
-    const items = meal.items.filter((_, i) => p.keepItems.includes(i));
+    const items = p.items.flatMap(({ index, servings }) => {
+      const old = meal.items[index];
+      if (!old) return [];
+      if (!(servings > 0)) throw new Error('Servings must be above 0');
+      return [{ ...old, servings, grams: servings * (old.grams / old.servings) }];
+    });
     if (items.length === 0) throw new Error('A saved meal needs at least one food');
     return [await stageUpdate('saved_meals', id, { name: p.name.trim().slice(0, 120), items })];
   });

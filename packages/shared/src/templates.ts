@@ -66,10 +66,12 @@ export interface LoggedExercise {
   exercise_id: string;
   rest_seconds: number | null;
   superset_group: string | null;
+  notes?: string | null;
   sets: LoggedSet[];
 }
 
 const MAX_TEMPLATE_SETS = 50;
+export const MAX_ROUTINE_NOTE = 500;
 
 /**
  * "Save as routine" after a workout: what was actually logged becomes per-set targets. Only ticked sets count;
@@ -100,5 +102,6 @@ export function routineFromSession(exercises: readonly LoggedExercise[]): Templa
     target_distance_m: null,
     superset_group: groups[i] ?? null,
     auto_next: null,
+    notes: e.notes?.trim().slice(0, MAX_ROUTINE_NOTE) || null,
   }));
 }

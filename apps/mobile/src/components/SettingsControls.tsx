@@ -8,7 +8,7 @@ import { colors } from '../theme';
 export function SettingsCard({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <View className="rounded-card border border-surface-border bg-surface-raised px-4">
+    <View className="rounded-card border border-surface-border bg-surface-raised border-t-surface-highlight px-4">
       <Pressable
         onPress={() => {
           void Haptics.selectionAsync();

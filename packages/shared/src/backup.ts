@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MEALS, MEAL_LABELS } from './nutrition';
 import { SYNC_TABLES, TABLE_SPECS, type SyncRowMap, type SyncTable } from './tables';
 
 /**
@@ -88,6 +89,35 @@ export function countBackupRows(tables: BackupTables): Record<SyncTable, number>
   return Object.fromEntries(SYNC_TABLES.map((t) => [t, tables[t].length])) as Record<SyncTable, number>;
 }
 
+/* ───────────────────────────── Automatic backup files ───────────────────────────── */
+
+export const BACKUP_FILE_PREFIX = 'gymlog-backup-';
+/** Exactly the names the app gives ("…2026-12-24_183012.json", " (1)" added by Android). A file someone renamed is theirs. */
+const BACKUP_NAME = new RegExp(`^${BACKUP_FILE_PREFIX}((\\d{4}-\\d{2})-\\d{2})(_\\d{4}(\\d{2})?)?( \\(\\d+\\))?\\.json$`);
+
+/**
+ * Which automatic backup files can go: everything except the newest file of each of the last `keepDays` days that have
+ * one, and the newest file of each of the last `keepMonths` months. Names that aren't ours are never returned.
+ */
+export function backupsToDelete(names: readonly string[], keepDays = 14, keepMonths = 12): string[] {
+  const ours = names.filter((n) => BACKUP_NAME.test(n)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+  const keep = new Set<string>();
+  /** Files are newest first, so the first one seen of a day or month is its newest. */
+  const keepNewestPer = (part: 1 | 2, limit: number) => {
+    const seen = new Set<string>();
+    for (const name of ours) {
+      const period = BACKUP_NAME.exec(name)![part]!;
+      if (seen.has(period)) continue;
+      if (seen.size === limit) break;
+      seen.add(period);
+      keep.add(name);
+    }
+  };
+  keepNewestPer(1, keepDays);
+  keepNewestPer(2, keepMonths);
+  return ours.filter((n) => !keep.has(n));
+}
+
 /* ───────────────────────────── CSV export ───────────────────────────── */
 
 export const WORKOUT_CSV_HEADER = [
@@ -118,8 +148,70 @@ export const formatCsvDate = (ms: number) => {
 
 export function csvEscape(value: unknown): string {
   if (value === null || value === undefined) return '';
-  const s = String(value);
+  let s = String(value);
+  // Text that starts with = + - @ tab or return can run as a formula in a spreadsheet. Numbers are never touched.
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export const FOOD_CSV_HEADER = [
+  'Date',
+  'Meal',
+  'Food',
+  'Amount',
+  'Unit',
+  'Grams',
+  'Calories',
+  'Protein (g)',
+  'Carbs (g)',
+  'Fat (g)',
+  'Fibre (g)',
+  'Sugars (g)',
+  'Saturated fat (g)',
+  'Salt (g)',
+] as const;
+
+const round2 = (v: number | null) => (v === null ? null : Math.round(v * 100) / 100);
+
+/** One row per live food diary entry, oldest first: by date, then meal order, then logged time. Unknown values stay empty. */
+export function buildFoodCsv(tables: Pick<BackupTables, 'food_log_entries'>): string {
+  const mealOrder = new Map<string, number>(MEALS.map((m, i) => [m, i]));
+  const entries = tables.food_log_entries
+    .filter((e) => e.deleted_at === null)
+    .sort(
+      (a, b) =>
+        a.local_date.localeCompare(b.local_date) ||
+        (mealOrder.get(a.meal) ?? 0) - (mealOrder.get(b.meal) ?? 0) ||
+        a.logged_at - b.logged_at,
+    );
+  const lines = [FOOD_CSV_HEADER.join(',')];
+  for (const e of entries) {
+    const quick = e.kind === 'quick';
+    lines.push(
+      [
+        e.local_date,
+        MEAL_LABELS[e.meal],
+        e.name,
+        quick ? null : e.servings,
+        quick ? null : e.serving_label,
+        quick ? null : round2(e.grams),
+        ...[e.kcal, e.protein_g, e.carbs_g, e.fat_g, e.fibre_g, e.sugars_g, e.sat_fat_g, e.salt_g].map(round2),
+      ]
+        .map(csvEscape)
+        .join(','),
+    );
+  }
+  return lines.join('\r\n') + '\r\n';
+}
+
+/** One row per live weigh-in, oldest first. */
+export function buildWeightCsv(tables: Pick<BackupTables, 'body_metrics'>): string {
+  const rows = tables.body_metrics
+    .filter((r) => r.deleted_at === null && r.metric === 'weight')
+    .sort((a, b) => a.local_date.localeCompare(b.local_date) || a.measured_at - b.measured_at);
+  const lines = ['Date,Weight (kg)'];
+  for (const r of rows) lines.push([r.local_date, r.value].map(csvEscape).join(','));
+  return lines.join('\r\n') + '\r\n';
 }
 
 /**

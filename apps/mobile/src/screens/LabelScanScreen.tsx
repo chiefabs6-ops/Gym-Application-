@@ -1,11 +1,13 @@
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { CameraView } from 'expo-camera';
 import TextRecognition from '@react-native-ml-kit/text-recognition';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Camera, X } from 'lucide-react-native';
 import { MEALS, parseNutritionLabel, rowsFromOcrLines, toLocalDateKey, type Meal } from '@gym/shared';
+import { TorchCamera } from '../components/food/BarcodeCamera';
+import { useCameraAccess, useGone } from '../hooks/useCameraScreen';
 import { useFoodFormDraftStore } from '../state/foodFormDraftStore';
 import { colors } from '../theme';
 
@@ -19,7 +21,8 @@ export default function LabelScanScreen() {
   const params = useLocalSearchParams<{ barcode?: string; meal?: string; date?: string }>();
   const meal: Meal = isMeal(params.meal) ? params.meal : 'breakfast';
   const date = typeof params.date === 'string' ? params.date : toLocalDateKey(new Date());
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission] = useCameraAccess();
+  const gone = useGone();
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const camera = useRef<CameraView>(null);
@@ -32,6 +35,7 @@ export default function LabelScanScreen() {
       const photo = await camera.current.takePictureAsync({ quality: 0.8 });
       if (!photo) throw new Error('no photo');
       const result = await TextRecognition.recognize(photo.uri);
+      if (gone.current) return; // closed while reading: `replace` would swap out the screen underneath
       const lines = result.blocks.flatMap((b) => b.lines.map((l) => ({ text: l.text, frame: l.frame })));
       const parsed = parseNutritionLabel(rowsFromOcrLines(lines));
       if (parsed.found.length === 0) {
@@ -45,7 +49,7 @@ export default function LabelScanScreen() {
           name: '',
           brand: null,
           barcode: params.barcode ?? null,
-          basis: 'g',
+          basis: parsed.basis,
           per100: {
             kcal: p.kcal ?? 0,
             protein_g: p.protein_g ?? null,
@@ -80,7 +84,7 @@ export default function LabelScanScreen() {
       <View className="flex-1 gap-4 p-4">
         {permission?.granted ? (
           <View className="flex-1 overflow-hidden rounded-card">
-            <CameraView ref={camera} style={{ flex: 1 }} facing="back" />
+            <TorchCamera ref={camera} />
             {reading && (
               <View className="absolute inset-0 items-center justify-center bg-black/50">
                 <ActivityIndicator color={colors.accent} />

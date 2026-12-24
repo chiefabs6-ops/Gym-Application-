@@ -26,7 +26,8 @@ interface Props {
 }
 
 const fmt = (n: number | null, decimals = 0) => (n === null ? '–' : n.toFixed(decimals).replace(/\.0+$/, ''));
-const servingText = (s: Serving) => (s.grams === 1 || s.label === 'oz' ? s.label : `${s.label} (${fmt(s.grams, 1)} g)`);
+const servingText = (s: Serving, basis: 'g' | 'ml') =>
+  s.grams === 1 || s.label === 'oz' ? s.label : `${s.label} (${fmt(s.grams, 1)} ${basis})`;
 
 /**
  * MyFitnessPal-style portion screen (spec §5.3): serving size dropdown, number of servings, meal, live calories
@@ -82,7 +83,7 @@ export function PortionSheet({ visible, food, initial, defaultMeal, mode, maxGra
             </View>
           </View>
 
-          <Dropdown label="Serving size" value={serving} options={allOptions} format={servingText} onChange={setServing} />
+          <Dropdown label="Serving size" value={serving} options={allOptions} format={(s) => servingText(s, food.basis)} onChange={setServing} />
 
           <View className="gap-1">
             <Text className="text-xs text-ink-muted">{serving.grams === 1 || serving.label === 'oz' ? `Amount (${serving.label})` : 'Number of servings'}</Text>
@@ -95,7 +96,7 @@ export function PortionSheet({ visible, food, initial, defaultMeal, mode, maxGra
               placeholderTextColor={colors.faint}
               accessibilityLabel="Amount"
             />
-            {overdrawn && <Text className="text-xs text-settype-failure">Only {fmt(maxGrams ?? 0)} g left in this batch</Text>}
+            {overdrawn && <Text className="text-xs text-settype-failure">Only {fmt(maxGrams ?? 0, 1)} g left in this batch</Text>}
           </View>
 
           {!ingredient && <Dropdown label="Meal" value={meal} options={MEALS} format={(m) => MEAL_LABELS[m]} onChange={setMeal} />}

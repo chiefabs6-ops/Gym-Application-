@@ -15,13 +15,13 @@ beforeEach(async () => {
 describe('migrations', () => {
   it('creates the schema and seeds every canonical exercise', async () => {
     const v = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
-    expect(v?.user_version).toBe(7);
+    expect(v?.user_version).toBe(8);
     const n = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM exercise_definitions');
     expect(n?.n).toBe(DEFAULT_EXERCISES.length);
   });
 
   it('upgrades a v1 install: adds v2–v6 columns, keeps rows, refreshes canonical exercises', async () => {
-    const t = await createRecord('workout_templates', { user_id: userId, title: 'Push', notes: null, folder: null, plan_day_id: null, template_exercises: [] });
+    const t = await createRecord('workout_templates', { user_id: userId, title: 'Push', notes: null, folder: null, plan_day_id: null, keep_numbers: false, template_exercises: [] });
     // Turn the fresh database back into what a v1 phone has.
     await db.execAsync(`
       ALTER TABLE workout_templates DROP COLUMN folder;
@@ -33,6 +33,7 @@ describe('migrations', () => {
       ALTER TABLE sets DROP COLUMN notes;
       DROP INDEX idx_sessions_plan_day;
       ALTER TABLE workout_templates DROP COLUMN plan_day_id;
+      ALTER TABLE workout_templates DROP COLUMN keep_numbers;
       ALTER TABLE workout_sessions DROP COLUMN plan_day_id;
       UPDATE exercise_definitions SET name = 'Triceps Pushdown (Cable)' WHERE id = '00000000-0000-4000-8000-000000000013';
       DELETE FROM exercise_definitions WHERE id = '00000000-0000-4000-8000-000000000044';
@@ -42,7 +43,7 @@ describe('migrations', () => {
     `);
     await initDatabase();
 
-    expect(await getRecord('workout_templates', t.id)).toMatchObject({ title: 'Push', folder: null, plan_day_id: null });
+    expect(await getRecord('workout_templates', t.id)).toMatchObject({ title: 'Push', folder: null, plan_day_id: null, keep_numbers: false });
     const pushdown = await getRecord('exercise_definitions', '00000000-0000-4000-8000-000000000013');
     expect(pushdown).toMatchObject({ name: 'Triceps Pushdown (Straight Bar)', archived_at: null });
     expect(await getRecord('exercise_definitions', '00000000-0000-4000-8000-000000000044')).toMatchObject({
@@ -72,7 +73,7 @@ describe('migrations', () => {
 
 describe('mutate.ts (offline-only mode)', () => {
   it('writes rows with system columns and validates against the shared schema', async () => {
-    const row = await createRecord('workout_templates', { user_id: userId, title: 'Push', notes: null, folder: null, plan_day_id: null, template_exercises: [] });
+    const row = await createRecord('workout_templates', { user_id: userId, title: 'Push', notes: null, folder: null, plan_day_id: null, keep_numbers: false, template_exercises: [] });
     const stored = await getRecord('workout_templates', row.id);
     expect(stored).toMatchObject({ title: 'Push', deleted_at: null, template_exercises: [] });
     expect(stored!.created_at).toBe(stored!.updated_at);
@@ -80,7 +81,7 @@ describe('mutate.ts (offline-only mode)', () => {
 
   it('rejects invalid rows without writing anything', async () => {
     await expect(
-      createRecord('workout_templates', { user_id: userId, title: '', notes: null, folder: null, plan_day_id: null, template_exercises: [] }),
+      createRecord('workout_templates', { user_id: userId, title: '', notes: null, folder: null, plan_day_id: null, keep_numbers: false, template_exercises: [] }),
     ).rejects.toThrow();
     const n = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM workout_templates');
     expect(n?.n).toBe(0);
@@ -100,7 +101,7 @@ describe('mutate.ts (offline-only mode)', () => {
   });
 
   it('updated_at strictly increases even for back-to-back edits', async () => {
-    const t = await createRecord('workout_templates', { user_id: userId, title: 'A', notes: null, folder: null, plan_day_id: null, template_exercises: [] });
+    const t = await createRecord('workout_templates', { user_id: userId, title: 'A', notes: null, folder: null, plan_day_id: null, keep_numbers: false, template_exercises: [] });
     await updateRecord('workout_templates', t.id, { title: 'B' });
     await updateRecord('workout_templates', t.id, { title: 'C' });
     const stored = await getRecord('workout_templates', t.id);
@@ -124,8 +125,9 @@ describe('mutate.ts (offline-only mode)', () => {
       notes: null,
       folder: null,
       plan_day_id: null,
+      keep_numbers: false,
       template_exercises: [
-        { exercise_id: BENCH, order_index: 0, target_sets: 3, target_reps: 8, rest_seconds: 120, target_weight_kg: 62.5, rep_min: null, rep_max: null, sets: null, target_duration_s: null, target_distance_m: null, superset_group: null, auto_next: null },
+        { exercise_id: BENCH, order_index: 0, target_sets: 3, target_reps: 8, rest_seconds: 120, target_weight_kg: 62.5, rep_min: null, rep_max: null, sets: null, target_duration_s: null, target_distance_m: null, superset_group: null, auto_next: null, notes: null },
       ],
     });
     const sessionId = await workouts.startSession({ templateId: t.id });
@@ -137,7 +139,7 @@ describe('mutate.ts (offline-only mode)', () => {
   });
 
   it('routines saved before target weights existed still load (weight defaults to none)', async () => {
-    const t = await createRecord('workout_templates', { user_id: userId, title: 'Old', notes: null, folder: null, plan_day_id: null, template_exercises: [] });
+    const t = await createRecord('workout_templates', { user_id: userId, title: 'Old', notes: null, folder: null, plan_day_id: null, keep_numbers: false, template_exercises: [] });
     await db.runAsync(
       `UPDATE workout_templates SET template_exercises = ? WHERE id = ?`,
       [JSON.stringify([{ exercise_id: BENCH, order_index: 0, target_sets: 2, target_reps: 5, rest_seconds: null }]), t.id],

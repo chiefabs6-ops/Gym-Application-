@@ -2,18 +2,20 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { resolveLogDate, type Nutrients } from '@gym/shared';
 import { db } from '../src/db/client';
 import { getRecord } from '../src/db/mutate';
-import { seedBuiltinFoods } from '../src/db/repositories/builtinFoods';
+import { searchLocalFoods, seedBuiltinFoods } from '../src/db/repositories/builtinFoods';
 import {
   archiveFood,
   copyEntries,
   createFood,
   deleteEntry,
   editableEntry,
+  expandUpcE,
   findFoodByBarcode,
   frequentFoods,
   lastServing,
   logFood,
   logSavedMeal,
+  mealOn,
   normaliseBarcode,
   quickAdd,
   recentFoods,
@@ -95,6 +97,25 @@ describe('food diary', () => {
     expect(await getRecord('food_log_entries', a)).toMatchObject({ local_date: TODAY, meal: 'breakfast' });
   });
 
+  it('same as yesterday: mealOn reads the day before, copy lands on the shown day, undo removes only the copies', async () => {
+    expect(await mealOn('2026-10-25', 'breakfast')).toBeNull();
+    const a = await logFood({ ref: EGG, name: 'Egg', per100: eggPer100, serving: egg, servings: 2, meal: 'breakfast', localDate: '2026-10-25' });
+    const b = await logFood({ ref: TOAST, name: 'Toast', per100: toastPer100, serving: slice, servings: 2, meal: 'breakfast', localDate: '2026-10-25' });
+    await logFood({ ref: TOAST, name: 'Toast', per100: toastPer100, serving: slice, servings: 1, meal: 'lunch', localDate: '2026-10-25' });
+    expect(await mealOn('2026-10-25', 'dinner')).toBeNull();
+    const yesterday = await mealOn('2026-10-25', 'breakfast');
+    expect(yesterday).toMatchObject({ ids: [a, b], names: 'Egg, Toast' });
+    expect(yesterday!.kcal).toBeCloseTo(131 + 180);
+    const existing = await logFood({ ref: EGG, name: 'Egg', per100: eggPer100, serving: egg, servings: 1, meal: 'lunch', localDate: TODAY });
+    const ids = await copyEntries(yesterday!.ids, { localDate: TODAY, meal: 'breakfast' });
+    expect(ids).toHaveLength(2);
+    expect((await mealOn(TODAY, 'breakfast'))?.ids).toEqual(ids);
+    for (const id of ids) await deleteEntry(id);
+    expect(await mealOn(TODAY, 'breakfast')).toBeNull();
+    expect((await live()).map((r) => r.id)).toContain(existing);
+    expect(await live()).toHaveLength(4);
+  });
+
   it('saved meal logs its foods as separate entries, skipping quick adds', async () => {
     const a = await logFood({ ref: EGG, name: 'Egg', per100: eggPer100, serving: egg, servings: 2, meal: 'breakfast', localDate: TODAY });
     const b = await logFood({ ref: TOAST, name: 'Toast', per100: toastPer100, serving: slice, servings: 2, meal: 'breakfast', localDate: TODAY });
@@ -150,6 +171,47 @@ describe('food diary', () => {
     expect(await findFoodByBarcode('012345678905')).toBeNull();
   });
 
+  it('expands UPC-E to the full UPC-A code', () => {
+    expect(expandUpcE('04252614')).toBe('042100005264');
+    expect(expandUpcE('01234531')).toBe('012300000451');
+    expect(expandUpcE('01234543')).toBe('012340000053');
+    expect(expandUpcE('01234565')).toBe('012345000065');
+    expect(expandUpcE('5000159484695')).toBe('5000159484695');
+  });
+
+  it('finds my foods with or without accents', async () => {
+    await createFood({ name: 'Śmietana 18% Łaciate', brand: 'Mlekpol', barcode: null, source: 'custom', basis: 'g', per100: zero, servings: [] });
+    for (const q of ['smietana', 'śmietana', 'laciate mlekpol', 'Łac']) {
+      expect((await searchLocalFoods(q)).map((h) => h.name)).toEqual(['Śmietana 18% Łaciate']);
+    }
+  });
+
+  it('logs an amount of more than 1,000 g', async () => {
+    const id = await logFood({ ref: EGG, name: 'Egg', per100: eggPer100, serving: { label: 'g', grams: 1 }, servings: 1500, meal: 'dinner', localDate: TODAY });
+    expect(await getRecord('food_log_entries', id)).toMatchObject({ grams: 1500 });
+    await saveMeal('Big one', [id]);
+    expect(await savedMeals()).toHaveLength(1);
+  });
+
+  it('leaves deleted foods out of Recent and Frequent', async () => {
+    const f = await createFood({ name: 'Yogurt', brand: null, barcode: null, source: 'custom', basis: 'g', per100: zero, servings: [] });
+    const log = () => logFood({ ref: { kind: 'food', id: f.id }, name: 'Yogurt', per100: zero, serving: { label: 'g', grams: 1 }, servings: 100, meal: 'breakfast', localDate: TODAY });
+    for (let i = 0; i < 3; i++) await log();
+    expect(await recentFoods('breakfast', TODAY)).toHaveLength(1);
+    expect(await frequentFoods(TODAY)).toHaveLength(1);
+    await archiveFood(f.id);
+    expect(await recentFoods('breakfast', TODAY)).toEqual([]);
+    expect(await frequentFoods(TODAY)).toEqual([]);
+  });
+
+  it('renaming a saved meal keeps its exact amounts', async () => {
+    const bag = { label: '1 bag', grams: 900 };
+    const id = await saveMeal('Bag', [await logFood({ ref: EGG, name: 'Egg', per100: eggPer100, serving: bag, servings: 0.333, meal: 'dinner', localDate: TODAY })]);
+    const before = (await getRecord('saved_meals', id))!.items[0]!;
+    await updateSavedMeal(id, { name: 'Third of a bag', items: [{ index: 0, servings: before.servings }] });
+    expect((await getRecord('saved_meals', id))!.items[0]).toEqual(before);
+  });
+
   it('logs a late-night entry on the chosen day', async () => {
     const id = await quickAdd({ kcal: 200, protein_g: 5, name: null, meal: 'snacks', localDate: resolveLogDate(new Date(2026, 9, 27, 0, 30), 'yesterday') });
     expect((await getRecord('food_log_entries', id))?.local_date).toBe('2026-10-26');
@@ -189,10 +251,28 @@ describe('food diary', () => {
     const a = await logFood({ ref: EGG, name: 'Egg', per100: eggPer100, serving: egg, servings: 2, meal: 'breakfast', localDate: TODAY });
     const b = await logFood({ ref: TOAST, name: 'Toast', per100: toastPer100, serving: slice, servings: 2, meal: 'breakfast', localDate: TODAY });
     const id = await saveMeal('Eggs on toast', [a, b]);
-    await updateSavedMeal(id, { name: 'Just eggs', keepItems: [0] });
+    await updateSavedMeal(id, { name: 'Just eggs', items: [{ index: 0, servings: 2 }] });
     expect(await getRecord('saved_meals', id)).toMatchObject({ name: 'Just eggs', items: [{ name: 'Egg' }] });
     await deleteSavedMeal(id);
     expect(await savedMeals()).toEqual([]);
     expect(await live()).toHaveLength(2);
+  });
+
+  it('changing the servings of a saved meal item changes its grams and the totals, not logged entries', async () => {
+    const a = await logFood({ ref: EGG, name: 'Egg', per100: eggPer100, serving: egg, servings: 2, meal: 'breakfast', localDate: TODAY });
+    const b = await logFood({ ref: TOAST, name: 'Toast', per100: toastPer100, serving: slice, servings: 2, meal: 'breakfast', localDate: TODAY });
+    const c = await logFood({ ref: TOAST, name: 'Toast', per100: toastPer100, serving: slice, servings: 1, meal: 'lunch', localDate: TODAY });
+    const id = await saveMeal('Eggs on toast', [a, b, c]);
+    await updateSavedMeal(id, { name: ' Eggs on toast ', items: [{ index: 0, servings: 3 }, { index: 1, servings: 2 }] });
+    const meal = (await getRecord('saved_meals', id))!;
+    expect(meal.name).toBe('Eggs on toast');
+    expect(meal.items).toHaveLength(2);
+    expect(meal.items[0]).toMatchObject({ name: 'Egg', servings: 3, grams: 150 });
+    expect(meal.items[1]).toMatchObject({ name: 'Toast', servings: 2, grams: 72 });
+    expect((await savedMeals())[0]!.kcal).toBeCloseTo(196.5 + 180);
+    expect(await getRecord('food_log_entries', a)).toMatchObject({ servings: 2, grams: 100 });
+    await expect(updateSavedMeal(id, { name: 'x', items: [{ index: 0, servings: 0 }] })).rejects.toThrow();
+    await expect(updateSavedMeal(id, { name: 'x', items: [] })).rejects.toThrow();
+    expect((await getRecord('saved_meals', id))!.items[0]).toMatchObject({ servings: 3 });
   });
 });

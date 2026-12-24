@@ -72,6 +72,12 @@ export async function showWorkoutNotification(card: WorkoutCard): Promise<void> 
   }
 }
 
+/** Posts the card again even if it didn't change: Android drops it silently while alerts aren't allowed. */
+export const repostWorkoutNotification = (card: WorkoutCard): Promise<void> => {
+  lastShown = '';
+  return showWorkoutNotification(card);
+};
+
 export async function dismissWorkoutNotification(): Promise<void> {
   lastShown = '';
   await Notifications.dismissNotificationAsync(WORKOUT_NOTIFICATION_ID).catch(() => undefined);

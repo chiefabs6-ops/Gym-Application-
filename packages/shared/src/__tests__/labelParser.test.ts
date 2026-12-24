@@ -30,6 +30,28 @@ describe('parseNutritionLabel', () => {
     expect(r.servingGrams).toBe(30);
   });
 
+  it('ignores the reference intake footnote', () => {
+    const footnote = 'Reference intake of an average adult (8400 kJ / 2000 kcal)';
+    expect(parseNutritionLabel([footnote]).found).toEqual([]);
+    expect(parseNutritionLabel([footnote, ...EU_TWO_COLUMN]).per100.kcal).toBe(389);
+    expect(parseNutritionLabel(['% daily value based on a 2,000 kcal diet']).found).toEqual([]);
+    expect(parseNutritionLabel(['Per 100g', 'Energy 1628kJ 389kcal 5% of daily value']).per100.kcal).toBe(389);
+  });
+
+  it('reads energy with the unit before the number, and thousand separators', () => {
+    expect(parseNutritionLabel(['Per 100g', 'Energy kJ 1046 kcal 250']).per100.kcal).toBe(250);
+    expect(parseNutritionLabel(['Per 100g', 'Energy (kJ/kcal) 1046/250']).per100.kcal).toBe(250);
+    expect(parseNutritionLabel(['Per 100g Per 30g', 'Energy (kJ/kcal) 1628/389 488/117']).per100.kcal).toBe(389);
+    expect(parseNutritionLabel(['Per 100g', 'Energy 1,046 kJ']).per100.kcal).toBeCloseTo(250, 0);
+    expect(parseNutritionLabel(['Per 100g', 'Energy (kJ/kcal) 1 046/250']).per100.kcal).toBe(250);
+  });
+
+  it('reads a per 100 ml label as a drink, with its portion in ml', () => {
+    expect(parseNutritionLabel(KJ_ONLY).basis).toBe('ml');
+    expect(parseNutritionLabel(['Per 100ml Per 250ml serving', 'Energy 180kJ/42kcal 450kJ/105kcal'])).toMatchObject({ basis: 'ml', servingGrams: 250, per100: { kcal: 42 } });
+    expect(parseNutritionLabel(EU_TWO_COLUMN).basis).toBe('g');
+  });
+
   it('returns nothing found for unrelated text', () => {
     expect(parseNutritionLabel(['INGREDIENTS: oats, salt']).found).toEqual([]);
   });

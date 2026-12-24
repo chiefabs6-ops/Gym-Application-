@@ -1,8 +1,7 @@
-import { useCallback, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState, Linking, Pressable, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Constants from 'expo-constants';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { Dumbbell, Info, Ruler, Timer, WifiOff } from 'lucide-react-native';
 import { REST_SECONDS_MAX, REST_SECONDS_MIN } from '@gym/shared';
@@ -11,12 +10,39 @@ import { DurationInputSheet } from '../components/DurationInputSheet';
 import { CloudAccountSection } from '../components/CloudAccountSection';
 import { SegmentedRow, SettingsCard, StepperRow, ToggleRow } from '../components/SettingsControls';
 import { TrainingPlanSection } from '../components/TrainingPlanSection';
+import { UpdateRow } from '../components/UpdateRow';
 import { CLOUD_SYNC_ENABLED } from '../config';
+import { hasNotificationPermission } from '../services/notifications';
 import { clearCrashLog, readCrashLog, shareCrashLog } from '../services/crashLog';
 import { useSettingsStore } from '../state/settingsStore';
 import { colors } from '../theme';
 
 const formatRest = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+/** Rest alerts need the phone's permission. Checked again when the app comes back from the phone's settings. */
+function AlertsOffRow() {
+  const [off, setOff] = useState(false);
+  useEffect(() => {
+    const check = () => void hasNotificationPermission().then((ok) => setOff(!ok));
+    check();
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && check());
+    return () => sub.remove();
+  }, []);
+  if (!off) return null;
+  return (
+    <View className="py-3">
+      <Text className="text-base font-medium text-ink">Alerts are off</Text>
+      <Text className="mt-0.5 text-xs leading-4 text-ink-muted">The timer still runs, but you won’t be told when rest is over while the phone is locked.</Text>
+      <Pressable
+        onPress={() => void Linking.openSettings()}
+        className="mt-2 min-h-11 items-center justify-center rounded-xl bg-surface-elevated px-4 active:opacity-70"
+        accessibilityRole="button"
+      >
+        <Text className="font-semibold text-ink">Turn on in the phone’s settings</Text>
+      </Pressable>
+    </View>
+  );
+}
 
 /**
  * Settings tab (ROADMAP 1.3 / 1.4). Every change is saved immediately to the local user row,
@@ -29,9 +55,9 @@ export default function SettingsScreen() {
   const [editingWarmupRest, setEditingWarmupRest] = useState(false);
 
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top']}>
+    <SafeAreaView className="flex-1" edges={['top']}>
       <KeyboardAwareScrollView bottomOffset={16} contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
-        <Text className="text-3xl font-bold text-ink">Settings</Text>
+        <Text className="font-display text-3xl text-ink">Settings</Text>
 
         <SettingsCard title="Units" icon={<Ruler size={18} color={colors.accent} />}>
           <SegmentedRow
@@ -49,6 +75,7 @@ export default function SettingsScreen() {
         <TrainingPlanSection />
 
         <SettingsCard title="Rest timer" icon={<Timer size={18} color={colors.accent} />}>
+          <AlertsOffRow />
           <StepperRow
             label="Default rest"
             hint="Used when a routine doesn’t set its own rest time. Tap the time to type it."
@@ -146,7 +173,7 @@ export default function SettingsScreen() {
                 </Text>
               </View>
             )}
-            <Text className="text-sm text-ink-muted">Gym Log {Constants.expoConfig?.version ?? ''}</Text>
+            <UpdateRow />
             <ErrorReportsRow />
             <Text className="text-[11px] leading-4 text-ink-faint">
               Exercise illustrations: exercise data by RepDB (repdb.co), recoloured.

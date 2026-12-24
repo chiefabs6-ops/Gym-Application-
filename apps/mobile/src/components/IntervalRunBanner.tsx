@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Pause, Play, SkipForward, Square } from 'lucide-react-native';
 import { useIntervalRun, useIntervalRunStore } from '../state/intervalRunStore';
-import { cardShadow, colors } from '../theme';
+import { colors } from '../theme';
 import { ConfirmSheet, type ConfirmRequest } from './ConfirmSheet';
 
 const fmt = (ms: number) => {
@@ -40,7 +40,7 @@ export function IntervalRunBanner() {
 
   return (
     <>
-      <View className="mx-4 mb-2 overflow-hidden rounded-2xl border border-surface-border bg-surface-raised" style={cardShadow}>
+      <View className="mx-4 mb-2 overflow-hidden rounded-2xl border border-surface-border bg-surface-raised border-t-surface-highlight">
         <View className="flex-row items-center gap-3 px-4 py-3">
           <View className="flex-1">
             <Text className="text-[11px] font-semibold uppercase tracking-widest" style={{ color: tint }}>

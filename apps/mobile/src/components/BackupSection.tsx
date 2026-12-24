@@ -20,6 +20,8 @@ import {
   runAutoBackup,
   setAutoBackupEnabled,
   shareBackup,
+  shareFoodCsv,
+  shareWeightCsv,
   shareWorkoutsCsv,
   type BackupStatus,
   type BackupSummary,
@@ -30,12 +32,14 @@ import { useActiveWorkoutStore } from '../state/activeWorkoutStore';
 import { useSettingsStore } from '../state/settingsStore';
 import { colors } from '../theme';
 import { BottomSheet } from './BottomSheet';
+import { daysAgo } from './dates';
+import { ChoiceSheet } from './food/ChoiceSheet';
 
 const DAY = 24 * 60 * 60 * 1000;
 
 function relative(ms: number | null): string {
   if (!ms) return 'Never';
-  const days = Math.floor((Date.now() - ms) / DAY);
+  const days = daysAgo(ms); // calendar days: last night's backup is "Yesterday", not "Today"
   if (days <= 0) return 'Today';
   if (days === 1) return 'Yesterday';
   return `${days} days ago`;
@@ -52,6 +56,7 @@ export function BackupSection() {
   const [result, setResult] = useState<RestoreStats | null>(null);
   const activeSession = useActiveWorkoutStore((s) => s.sessionId);
   const [open, setOpen] = useState(false);
+  const [csvChoice, setCsvChoice] = useState(false);
 
   const refresh = useCallback(() => {
     void getBackupStatus().then(setStatus);
@@ -74,7 +79,7 @@ export function BackupSection() {
   const stale = !status?.lastBackupAt || Date.now() - status.lastBackupAt > 14 * DAY;
 
   return (
-    <View className="gap-3 rounded-card border border-surface-border bg-surface-raised p-4">
+    <View className="gap-3 rounded-card border border-surface-border bg-surface-raised border-t-surface-highlight p-4">
       <Pressable
         onPress={() => setOpen((v) => !v)}
         className="flex-row items-center gap-3"
@@ -98,8 +103,8 @@ export function BackupSection() {
         <>
 
       <Text className="text-xs leading-5 text-ink-subtle">
-        Your workouts are stored only on this phone. Keep a backup somewhere else (Google Drive, email, or a folder
-        that syncs) so you don’t lose them if the phone is lost or reset.
+        Your data is stored only on this phone. Keep a backup somewhere else (Google Drive, email, or a folder
+        that syncs) so you don’t lose it if the phone is lost or reset.
       </Text>
 
       {/* Automatic backups */}
@@ -109,8 +114,8 @@ export function BackupSection() {
             <Text className="font-semibold text-ink">Automatic backups</Text>
             <Text className="text-xs text-ink-subtle" numberOfLines={2}>
               {status?.autoFolderLabel
-                ? `After each workout → ${status.autoFolderLabel}`
-                : 'Save a backup to a folder of your choice after every workout'}
+                ? `Once a day, when something changed → ${status.autoFolderLabel}`
+                : 'Once a day, when something changed, to a folder of your choice'}
             </Text>
           </View>
           <Pressable
@@ -155,9 +160,9 @@ export function BackupSection() {
       <ActionRow
         icon={<FileSpreadsheet size={16} color={colors.ink} />}
         label="Export spreadsheet"
-        hint="Every set as a row (.csv): opens in Excel or Google Sheets"
+        hint="Workouts, food or body weight (.csv): opens in Excel or Google Sheets"
         busy={busy === 'csv'}
-        onPress={() => void run('csv', shareWorkoutsCsv)}
+        onPress={() => setCsvChoice(true)}
       />
       <ActionRow
         icon={<HardDriveDownload size={16} color={colors.ink} />}
@@ -183,13 +188,27 @@ export function BackupSection() {
         </>
       )}
 
+      <ChoiceSheet
+        visible={csvChoice}
+        title="Export spreadsheet"
+        message="Which data do you want?"
+        onClose={() => setCsvChoice(false)}
+        choices={[
+          { label: 'Workouts', onPress: () => void run('csv', shareWorkoutsCsv) },
+          { label: 'Food diary', onPress: () => void run('csv', shareFoodCsv) },
+          { label: 'Body weight', onPress: () => void run('csv', shareWeightCsv) },
+        ]}
+      />
+
       <RestoreSheet
         pending={pending}
         result={result}
         busy={busy === 'restore'}
+        error={pending ? error : null}
         onCancel={() => {
           setPending(null);
           setResult(null);
+          setError(null);
         }}
         onConfirm={() => {
           if (!pending) return;
@@ -248,12 +267,14 @@ function RestoreSheet({
   pending,
   result,
   busy,
+  error,
   onCancel,
   onConfirm,
 }: {
   pending: { summary: BackupSummary; skippedTables: string[] } | null;
   result: RestoreStats | null;
   busy: boolean;
+  error: string | null;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -302,6 +323,12 @@ function RestoreSheet({
                 wiped, and anything you’ve changed here more recently than the backup is kept.
               </Text>
             </View>
+            {error && (
+              <View className="mb-4 flex-row items-start gap-2 rounded-xl border border-settype-failure/30 bg-settype-failure/10 p-3">
+                <CircleAlert size={16} color={colors.danger} />
+                <Text className="flex-1 text-sm text-settype-failure">Restore failed. {error}</Text>
+              </View>
+            )}
             <Pressable
               onPress={onConfirm}
               disabled={busy}

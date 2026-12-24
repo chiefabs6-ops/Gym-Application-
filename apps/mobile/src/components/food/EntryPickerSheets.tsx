@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { Check, ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { MEAL_LABELS, MEALS, addDaysToKey, type Meal } from '@gym/shared';
@@ -134,7 +134,8 @@ export function SaveMealSheet({
   onSave: (name: string, ids: string[]) => void;
   onClose: () => void;
 }) {
-  const saveable = entries.filter((e) => e.saveable);
+  // Same array between renders: useSelection starts over when it changes, which would undo every tick.
+  const saveable = useMemo(() => entries.filter((e) => e.saveable), [entries]);
   const { selected, toggle } = useSelection(visible, saveable, () => true);
   const [name, setName] = useState('');
   useEffect(() => {

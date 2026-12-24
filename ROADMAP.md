@@ -9,7 +9,7 @@
 > - Architecture rules live in `CLAUDE.md`. Every schema change follows the "four places" rule there:
 >   shared zod schema, a new mobile migration, Prisma + migrate, and the snake_case ↔ camelCase mapping.
 >
-> Last updated: 2026-10-26 (2.1–2.11 and 2.13 done; 2.15 food tracking in progress)
+> Last updated: 2026-12-24 (2.16 improvements: all batches built and OK on the phone, except task 11)
 
 ---
 
@@ -239,6 +239,14 @@ Goal: a standalone app installed on a real Android phone that works fully offlin
   - Error boundary with a friendly crash screen (offline crash log saved locally, exportable).
   - Confirm the 3·2·1 and finish beeps are audible on the phone.
   - Remove the remaining `Alert.alert` calls (routine delete, exercise remove) in favour of sheets.
+- [ ] **1.7 Glow look ("A + tweaks")** (M), agreed 2026-12-08 (mockup: design canvas "Current layout + glow")
+  - Same layouts; near-black ground lit by emerald / teal / steel glows (`GlowBackground`, one layer behind the tabs,
+    one per pushed screen), smoked-glass cards with a lighter top edge, opaque `surface-sheet` for sheets and pop-ups.
+  - Small grey text one step lighter; glow dims to 60% while a workout is open; slow 14 s drift that stops with the
+    phone's reduce-motion setting; brighter rest banner; Bricolage Grotesque (OFL, `assets/fonts`) on big titles only;
+    80% tab bar with a faint top line. No card shadows (Android elevation shows through see-through cards).
+  - *Accept:* on the phone, every tab, a workout with the rest timer, the sheets and the food diary read clearly over
+    the glow; no shadow smears; titles use the new font; drift stops with reduce-motion on.
 - **Exit criteria:** you've used the installed app on your phone for real gym sessions in airplane mode; a backup
   round-trip has been tested; tests pass with one command.
 
@@ -314,7 +322,8 @@ Goal: nothing a serious lifter expects is missing from the logging flow.
   - *Schema:* `session_exercises.superset_group`.
 - [x] **2.6 Workout editing in-session** (S), **done 2026-10-08**
   - ✅ Overview drawer: move up / down (▲▼; supersets an exercise leaves are dissolved; the pager follows the exercise
-    on screen), **replace** (⇄ → picker; keeps its sets, notes and place).
+    on screen), **replace** (⇄ → picker; keeps its sets, place and your own note; since 2.16 a note that came from the
+    routine is dropped, because it is about the old exercise).
   - ✅ **Per-set notes** (new synced column `sets.notes`, migration v5): note box in the set sheet (tap the set number);
     shown under the set in the workout and in History; in the CSV export. 3 mobile tests. Verified on phone.
   - (Drag-to-reorder skipped in favour of buttons: no gesture library needed and works one-handed.)
@@ -392,6 +401,29 @@ Goal: nothing a serious lifter expects is missing from the logging flow.
   - *Accept:* 3 × 20 s / 10 s on the phone, screen on and locked in a pocket: a beep at every phase change, sets
     logged with correct `duration_s` / `completed_at`, pause/resume while locked.
 - [ ] **2.14 Standalone interval timer** (S–M): Tabata / EMOM / AMRAP / custom presets, not logged; reuses 2.13.
+- [~] **2.16 Improvements from the 2026-12-24 app review** (L), plan `docs/superpowers/plans/2026-12-24-improvements.md`
+  - ✅ Batches 1–5 built 2026-12-24. Daniel tried them on the phone the same day: "All good" (overall OK, no result per
+    checklist line):
+    - Workout: routines start with last time's numbers ("Keep fixed numbers" per routine), last exercise note with
+      Keep, no empty workouts saved, "End at" for a forgotten Finish, undo for "Delete set", spoken labels, faster
+      PR badges and Stats.
+    - Backup: daily automatic backup, 14 days + one per month for a year, reminder counts food and weigh-ins, food
+      and weight spreadsheets, "what's new" in the update check.
+    - Food and body: Same as yesterday, recipe and saved-meal amounts, torch, barcode and online search for
+      ingredients, weigh-ins for other days, 6-month and 1-year charts.
+    - Exercises and routines: search by equipment, muscle and other names; Push/Pull/Legs, Upper/Lower and Full body
+      plans; a note per exercise in a routine; 25 new exercises (ids 47–71, 71 in total) with form tips and pictures.
+    - History: change a workout's day and time, log a past workout, search.
+  - ✅ Batches 6–7 built 2026-12-24 in today's look, which stays as a theme. Daniel tried them on the phone the same day:
+    "All good" (overall OK, no result per checklist line):
+    - Progress: a page per exercise with chart, records and every workout (3.1), working sets per muscle a week (light
+      3.4), a summary after finishing, "Try a heavier weight" with a step per exercise (light 4.1 and 4.2), a bar on
+      the other tabs while a workout runs, routine preview, readable small text (4.5:1).
+    - New users: welcome pages, alerts asked at the first rest instead of at startup, a plan generator with a safety
+      check, real maintenance calories from food and weigh-ins.
+  - Waiting for Daniel: contact address for food lookups (task 11); a qualified trainer to check the generator's rules
+    and safety text before strangers use it (spec `2026-12-24-plan-generator-design.md`, §7).
+  - *Accept:* the phone checklist at the end of the plan passes.
 - **Exit criteria:** a full Strong-style session (supersets, warm-ups, a timed plank, bodyweight pull-ups) can be logged quickly, offline.
 
 ### Phase 3: Progress & insights
@@ -533,6 +565,7 @@ Start only when the offline app is solid and you want sync. Requires Docker Desk
 | 2.6 ✅ | `sets.notes` |
 | 3.4 | `exercise_definitions.secondary_muscles[]`, `movement_pattern` |
 | 2.15 | new tables `foods`, `saved_meals`, `recipes`, `recipe_batches`, `food_log_entries`, `body_metrics` (weight only); local `builtin_foods`; `users.preferences.nutrition` |
+| 2.16 | `workout_templates.keep_numbers` (migration v8); `template_exercises[].notes`; preferences `exercise_step_kg`, `onboarded_at`, `plan_safety_ok_at`, `plan_tips_seen_at`, `nutrition.maintenance_kcal` |
 | 3.5 | `body_metrics` types beyond weight |
 | 4.1 | progression rule config (per template exercise / per user-exercise) |
 | 5.1 | new `programs` model (weeks/days/sets with % TM, AMRAP, RIR) |

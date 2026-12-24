@@ -25,6 +25,7 @@ import { evaluateCompletedSet } from '../services/prEngine';
 import { initialCueState, nextCue, STALE_EXPIRY_MS } from '../services/restCues';
 import { ensureSoundsLoaded, playCountdownTick, playRestFinished, primeAudioOutput } from '../services/sounds';
 import { useActiveWorkoutStore } from './activeWorkoutStore';
+import { askForAlertsOnce, useAlertsAskStore } from './alertsAskStore';
 import { useRestTimerStore } from './restTimerStore';
 import { getSettings } from './settingsStore';
 import { useStopwatchStore } from './stopwatchStore';
@@ -136,6 +137,8 @@ interface IntervalRunState {
   stop: () => Promise<void>;
   /** A set was added to `sessionExerciseId`: with auto-start on, unfinished timed sets after the run join it. */
   extend: (sessionExerciseId: string) => Promise<void>;
+  /** Schedules the phase alerts for a run that is going without any (alerts were allowed after it started). */
+  rearm: () => Promise<void>;
   /** Ends the run without logging anything (workout finished or discarded). */
   cancel: () => Promise<void>;
   /** Writes every set whose work has ended; when the run is over, clears it and starts the normal rest. */
@@ -252,8 +255,15 @@ export const useIntervalRunStore = create<IntervalRunState>()(
                 notificationIds: [],
               },
             });
+            void askForAlertsOnce().catch(() => undefined); // the countdown never waits for the answer
             await arm();
             return true;
+          }),
+
+        rearm: () =>
+          serial(async () => {
+            const run = get().run;
+            if (run && run.pausedAt === null && run.notificationIds.length === 0) await arm();
           }),
 
         pause: () =>
@@ -331,6 +341,11 @@ export const useIntervalRunStore = create<IntervalRunState>()(
     },
   ),
 );
+
+// Alerts allowed while a countdown is running: it gets its phase alerts too.
+useAlertsAskStore.subscribe((s, prev) => {
+  if (s.grants !== prev.grants) void useIntervalRunStore.getState().rearm();
+});
 
 export interface IntervalRunView {
   run: IntervalRun;

@@ -8,8 +8,10 @@ coverage/
 # Expo / React Native
 .expo/
 web-build/
-android/
-ios/
+/apps/mobile/android/
+/apps/mobile/ios/
+# Local native modules are source code: only their build output is ignored.
+/apps/mobile/modules/*/android/build/
 *.jks
 *.keystore
 

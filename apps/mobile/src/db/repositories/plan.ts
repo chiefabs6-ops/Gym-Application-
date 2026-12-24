@@ -1,18 +1,29 @@
-import { removedDayIds, routineFromSession, type LoggedExercise, type SetRow, type TrainingPlan } from '@gym/shared';
+import {
+  GENERATED_NOTICE,
+  mergePreferences,
+  parseSettings,
+  removedDayIds,
+  routineFromSession,
+  type GeneratedPlan,
+  type LoggedExercise,
+  type SetRow,
+  type TrainingPlan,
+} from '@gym/shared';
 import { getSettings, useSettingsStore } from '../../state/settingsStore';
 import { db } from '../client';
+import { newId } from '../ids';
+import { deleteMeta } from '../meta';
 import { getRecord, stageCreate, stageUpdate, write } from '../mutate';
+import { DONE_WORKOUT_SQL, marks } from './stats';
 import { cleanFolder } from './templates';
 import { getUserId } from './user';
 
-/** Training split: the rotation's last day, plan edits that unlink routines, and "Save as routine". */
+/** Training split: the rotation's last day, plan edits that unlink routines, generated plans, and "Save as routine". */
 
-const marks = (n: number) => Array.from({ length: n }, () => '?').join(', ');
-
-/** Latest finished workout counted as one of the plan's days. Used by useLiveQuery too. */
+/** Latest done workout counted as one of the plan's days. Used by useLiveQuery too. */
 export const LAST_PLAN_DAY_SQL = (count: number) =>
   `SELECT plan_day_id FROM workout_sessions
-   WHERE deleted_at IS NULL AND end_time IS NOT NULL AND plan_day_id IN (${marks(count)})
+   WHERE ${DONE_WORKOUT_SQL} AND plan_day_id IN (${marks(count)})
    ORDER BY end_time DESC LIMIT 1`;
 
 export async function lastPlanDayId(dayIds: readonly string[]): Promise<string | null> {
@@ -51,6 +62,54 @@ export async function setTrainingPlan(
   await unlinkPlanDays(removed);
 }
 
+export const GENERATED_FOLDER = 'Generated plan';
+
+/**
+ * Saves a generated plan: one routine per day in its own folder, and the training plan with new day ids. Routines of
+ * the plan it replaces stay, only unlinked. All in one write: if anything fails, nothing has changed.
+ */
+export async function saveGeneratedPlan(plan: GeneratedPlan): Promise<void> {
+  const userId = await getUserId();
+  const next: TrainingPlan = { preset: null, days: plan.days.map((d) => ({ id: `d_${newId().slice(0, 8)}`, name: d.name })) };
+  await write(async () => {
+    const user = await getRecord('users', userId);
+    const removed = removedDayIds(parseSettings(user?.preferences).training_plan, next);
+    const unlinked = removed.length > 0 ? await linkedRoutines(removed) : [];
+    return Promise.all([
+      ...plan.days.map((d, i) =>
+        stageCreate('workout_templates', {
+          user_id: userId,
+          title: d.name,
+          notes: GENERATED_NOTICE,
+          folder: GENERATED_FOLDER,
+          plan_day_id: next.days[i]!.id,
+          keep_numbers: false,
+          template_exercises: d.exercises.map((e, order_index) => ({
+            exercise_id: e.exercise_id,
+            order_index,
+            target_sets: e.sets,
+            target_reps: null,
+            rest_seconds: e.rest_seconds,
+            target_weight_kg: null, // the user picks it: the app can't know what is right for them
+            rep_min: e.duration_s === null ? e.rep_min : null,
+            rep_max: e.duration_s === null ? e.rep_max : null,
+            sets: null,
+            target_duration_s: e.duration_s,
+            target_distance_m: null,
+            superset_group: null,
+            auto_next: null,
+            notes: null,
+          })),
+        }),
+      ),
+      ...unlinked.map((r) => stageUpdate('workout_templates', r.id, { plan_day_id: null })),
+      stageUpdate('users', userId, { preferences: mergePreferences(user?.preferences, { training_plan: next }) }),
+    ]);
+  });
+  await deleteMeta('settings_pristine'); // a plan is the user's own setting: a later restore must not replace it
+  useSettingsStore.setState({ training_plan: next });
+}
+
 export interface SavePrompt {
   sessionId: string;
   title: string | null;
@@ -80,8 +139,8 @@ export async function saveSessionAsRoutine(
   await write(async () => {
     const session = await getRecord('workout_sessions', sessionId);
     if (!session || session.deleted_at !== null) throw new Error(`workout_sessions/${sessionId} not found`);
-    const exercises = await db.getAllAsync<{ id: string; exercise_id: string; rest_seconds: number | null; superset_group: string | null }>(
-      `SELECT id, exercise_id, rest_seconds, superset_group FROM session_exercises
+    const exercises = await db.getAllAsync<{ id: string; exercise_id: string; rest_seconds: number | null; superset_group: string | null; notes: string | null }>(
+      `SELECT id, exercise_id, rest_seconds, superset_group, notes FROM session_exercises
        WHERE session_id = ? AND deleted_at IS NULL ORDER BY order_index`,
       [sessionId],
     );
@@ -97,6 +156,7 @@ export async function saveSessionAsRoutine(
       exercise_id: e.exercise_id,
       rest_seconds: e.rest_seconds,
       superset_group: e.superset_group,
+      notes: e.notes,
       sets: sets.filter((s) => s.se === e.id).map(({ se: _se, done, ...s }) => ({ ...s, is_completed: done === 1 })),
     }));
     const template_exercises = routineFromSession(logged);
@@ -108,6 +168,7 @@ export async function saveSessionAsRoutine(
       notes: null,
       folder: cleanFolder(opts.folder),
       plan_day_id: opts.planDayId,
+      keep_numbers: false,
       template_exercises,
     });
     routineId = routine.row.id;

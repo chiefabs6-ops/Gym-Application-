@@ -22,7 +22,7 @@ async function startTimedWorkout({ sets = 3, workS = 60, restS = 30, autoNext = 
     title: 'Ropes',
     notes: null,
     folder: null,
-    plan_day_id: null,
+    plan_day_id: null, keep_numbers: false,
     template_exercises: [
       {
         exercise_id: PLANK,
@@ -38,6 +38,7 @@ async function startTimedWorkout({ sets = 3, workS = 60, restS = 30, autoNext = 
         target_distance_m: null,
         superset_group: null,
         auto_next: autoNext,
+        notes: null,
       },
     ],
   });

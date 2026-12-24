@@ -28,6 +28,13 @@ const TRACKING: Record<number, TrackingType> = {
   39: 'reps_only', // Band Pull-Apart
   44: 'weighted_bodyweight', // Dip
   45: 'duration', // Battle Rope
+  54: 'weighted_bodyweight', // Chin Up
+  56: 'assisted_bodyweight', // Assisted Pull Up (Machine)
+  67: 'reps_only', // Back Extension
+  68: 'reps_only', // Bodyweight Squat
+  69: 'reps_only', // Glute Bridge
+  70: 'reps_only', // Row (Resistance Band)
+  71: 'duration', // Side Plank
 };
 
 const BASE: readonly Omit<DefaultExercise, 'tracking_type'>[] = [
@@ -79,6 +86,32 @@ const BASE: readonly Omit<DefaultExercise, 'tracking_type'>[] = [
   // Added 2026-10-09 (user request): conditioning, logged as timed sets (interval timer).
   { id: gid(45), name: 'Battle Rope', primary_muscle: 'full_body', equipment: 'other', category: 'duration' },
   { id: gid(46), name: 'Decline Chest Press (Cable)', primary_muscle: 'chest', equipment: 'cable', category: 'strength' },
+  // Added 2026-12-24 (list approved by Daniel, improvements plan task 20).
+  { id: gid(47), name: 'Bench Press (Dumbbell)', primary_muscle: 'chest', equipment: 'dumbbell', category: 'strength' },
+  { id: gid(48), name: 'Bent Over Row (Dumbbell)', primary_muscle: 'back', equipment: 'dumbbell', category: 'strength' },
+  { id: gid(49), name: 'Walking Lunge (Dumbbell)', primary_muscle: 'quads', equipment: 'dumbbell', category: 'strength' },
+  { id: gid(50), name: 'Bulgarian Split Squat (Dumbbell)', primary_muscle: 'quads', equipment: 'dumbbell', category: 'strength' },
+  { id: gid(51), name: 'Front Squat (Barbell)', primary_muscle: 'quads', equipment: 'barbell', category: 'strength' },
+  { id: gid(52), name: 'Seated Leg Curl (Machine)', primary_muscle: 'hamstrings', equipment: 'machine', category: 'strength' },
+  { id: gid(53), name: 'Face Pull (Cable)', primary_muscle: 'shoulders', equipment: 'cable', category: 'strength' },
+  { id: gid(54), name: 'Chin Up', primary_muscle: 'back', equipment: 'bodyweight', category: 'bodyweight' },
+  { id: gid(55), name: 'Shrug (Dumbbell)', primary_muscle: 'back', equipment: 'dumbbell', category: 'strength' },
+  { id: gid(56), name: 'Assisted Pull Up (Machine)', primary_muscle: 'back', equipment: 'machine', category: 'bodyweight' },
+  { id: gid(57), name: 'Goblet Squat (Dumbbell)', primary_muscle: 'quads', equipment: 'dumbbell', category: 'strength' },
+  { id: gid(58), name: 'Chest Press (Machine)', primary_muscle: 'chest', equipment: 'machine', category: 'strength' },
+  { id: gid(59), name: 'Seated Row (Machine)', primary_muscle: 'back', equipment: 'machine', category: 'strength' },
+  { id: gid(60), name: 'Romanian Deadlift (Dumbbell)', primary_muscle: 'hamstrings', equipment: 'dumbbell', category: 'strength' },
+  { id: gid(61), name: 'Overhead Triceps Extension (Cable)', primary_muscle: 'triceps', equipment: 'cable', category: 'strength' },
+  { id: gid(62), name: 'Preacher Curl (EZ Bar)', primary_muscle: 'biceps', equipment: 'barbell', category: 'strength' },
+  { id: gid(63), name: 'Hip Abduction (Machine)', primary_muscle: 'glutes', equipment: 'machine', category: 'strength' },
+  { id: gid(64), name: 'Hip Adduction (Machine)', primary_muscle: 'glutes', equipment: 'machine', category: 'strength' },
+  { id: gid(65), name: 'Seated Calf Raise (Machine)', primary_muscle: 'calves', equipment: 'machine', category: 'strength' },
+  { id: gid(66), name: 'Cable Crunch (Cable)', primary_muscle: 'core', equipment: 'cable', category: 'strength' },
+  { id: gid(67), name: 'Back Extension', primary_muscle: 'back', equipment: 'bodyweight', category: 'bodyweight' },
+  { id: gid(68), name: 'Bodyweight Squat', primary_muscle: 'quads', equipment: 'bodyweight', category: 'bodyweight' },
+  { id: gid(69), name: 'Glute Bridge', primary_muscle: 'glutes', equipment: 'bodyweight', category: 'bodyweight' },
+  { id: gid(70), name: 'Row (Resistance Band)', primary_muscle: 'back', equipment: 'band', category: 'bodyweight' },
+  { id: gid(71), name: 'Side Plank', primary_muscle: 'core', equipment: 'bodyweight', category: 'duration' },
 ];
 
 export const DEFAULT_EXERCISES: readonly DefaultExercise[] = BASE.map((e) => ({
