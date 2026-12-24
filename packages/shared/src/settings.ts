@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CARD_EFFECTS, LOOKS, PACK_OPENINGS } from './cards';
 import { KG_PER_LB, type UnitSystem } from './domain';
 import { EFFORT_INPUTS } from './effort';
 import { plateProfileSchema } from './plates';
@@ -60,6 +61,13 @@ export const settingsSchema = z.object({
   plan_safety_ok_at: z.number().int().nonnegative().nullable().catch(null),
   /** Plan generator: when the safety tips were shown before the first generated workout. */
   plan_tips_seen_at: z.number().int().nonnegative().nullable().catch(null),
+  /** Today's look, or the card collecting look (see cards.ts). What is logged is the same in both. */
+  look: z.enum(LOOKS).catch('classic'),
+  /** Card look: foil, light, sparks and tilt, or a plain version for slower phones. */
+  card_effects: z.enum(CARD_EFFECTS).catch('full'),
+  /** Card look: tear the pack open by hand, have it open quickly, or start straight away. */
+  pack_opening: z.enum(PACK_OPENINGS).catch('full'),
+  card_sounds: z.boolean().catch(true),
 });
 
 export type AppSettings = z.infer<typeof settingsSchema>;

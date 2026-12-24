@@ -286,6 +286,22 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE workout_templates ADD COLUMN keep_numbers INTEGER NOT NULL DEFAULT 0;
   `,
+  // v9: card look (ROADMAP 2.17). card_pictures is about this phone only: not synced and not in backups.
+  `
+  ALTER TABLE workout_sessions ADD COLUMN card_draws TEXT;
+  ALTER TABLE workout_templates ADD COLUMN pack_colour TEXT;
+
+  CREATE TABLE card_pictures (
+    -- An exercise id, or 'pack-push' / 'pack-pull' / 'pack-legs' / 'pack-cardio'.
+    card_key TEXT PRIMARY KEY NOT NULL,
+    file TEXT NOT NULL,
+    -- Where the picture is cropped, in percent, and how far it is zoomed in (1 = just fills the card).
+    x REAL NOT NULL DEFAULT 50,
+    y REAL NOT NULL DEFAULT 30,
+    zoom REAL NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 async function seedCanonicalExercises(): Promise<void> {

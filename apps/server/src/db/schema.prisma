@@ -105,6 +105,8 @@ model WorkoutTemplate {
   planDayId         String?   @map("plan_day_id")
   /// true = start with the routine's own numbers instead of last time's
   keepNumbers       Boolean   @default(false) @map("keep_numbers")
+  /// Card look: the pack's colour; null = by the routine's name
+  packColour        String?   @map("pack_colour")
   /// [{ exercise_id, order_index, target_sets, target_reps, rest_seconds, target_weight_kg, rep_min, rep_max, sets }]
   /// synced as one LWW document
   templateExercises Json      @default("[]") @map("template_exercises")
@@ -130,6 +132,8 @@ model WorkoutSession {
   endTime       DateTime? @map("end_time") @db.Timestamptz(3)
   notes         String?
   rpe           Float?
+  /// Card look: surprise cards this workout brought (exercise ids)
+  cardDraws     Json?     @map("card_draws")
   serverVersion Int       @default(0) @map("server_version")
   createdAt     DateTime  @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime  @map("updated_at") @db.Timestamptz(3)

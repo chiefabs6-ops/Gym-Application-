@@ -85,6 +85,8 @@ export const workoutTemplateRowSchema = z.object({
   plan_day_id: z.string().min(1).max(32).nullable().default(null),
   /** true = always start with the routine's own numbers instead of last time's. */
   keep_numbers: z.boolean().default(false),
+  /** Card look: the pack's colour (see cards.ts). null = by the routine's name. */
+  pack_colour: z.string().min(1).max(20).nullable().default(null),
   template_exercises: z.array(templateExerciseSchema).max(100),
 });
 
@@ -99,6 +101,8 @@ export const workoutSessionRowSchema = z.object({
   end_time: epochMs.nullable(),
   notes: z.string().max(5000).nullable(),
   rpe: z.number().min(1).max(10).nullable(),
+  /** Card look: the surprise cards this workout brought (exercise ids). null = none were drawn. */
+  card_draws: z.array(uuid).max(10).nullable().default(null),
 });
 
 export const sessionExerciseRowSchema = z.object({
@@ -343,7 +347,7 @@ export const TABLE_SPECS: Record<SyncTable, TableSpec> = {
     refs: [{ column: 'template_id', table: 'workout_templates', nullable: true }],
     timestampColumns: [...BASE_TS, 'start_time', 'end_time'],
     booleanColumns: [],
-    jsonColumns: [],
+    jsonColumns: ['card_draws'],
   },
   session_exercises: {
     schema: sessionExerciseRowSchema,
