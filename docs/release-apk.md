@@ -38,6 +38,9 @@ so a release only reaches phones once it is published as the latest.
 2. Prebuild + `npm run build:android:release`, then commit and push.
 3. Create a GitHub release (tag `v<version>`) and upload `android/app/build/outputs/apk/release/app-release.apk`
    renamed to `gym-log.apk`.
+4. In the release text, write 2–5 short lines for users: what is new or fixed, in plain words. The app shows this text
+   as "What’s new" above the update button. It is shown as plain text: markdown signs and links are removed, and
+   only the first 800 characters are kept.
 - Always sign with the same keystore (the template debug keystore today). A different key means Android won't
   update over the old install, and the user would have to uninstall (losing data unless backed up).
 - Windows: the NDK's bundled `ninja.exe` 1.10.2 can't handle paths over 260 chars (react-native-keyboard-controller

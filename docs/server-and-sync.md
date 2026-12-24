@@ -46,3 +46,34 @@ On the Android emulator the host is `10.0.2.2`; on a physical device use your LA
 ## Known gaps
 - `/sync/pull` isn't paginated (fine for normal use; large first syncs need a snapshot endpoint).
 - No refresh tokens (30-day JWT). No follow graph, so social fan-out is a stub.
+
+## Known bugs to fix before turning sync on
+Found by reading the code (2026-12-24). Nothing here affects the offline app, and none of it is fixed yet.
+
+Data loss
+- Registering overwrites the phone's settings with the server's defaults (`auth.ts:16`, `user.ts:63`).
+- A delete loses to a later edit from another device in `resolveWrite` (`packages/shared/src/sync.ts:83`), although
+  tombstones are meant to win.
+- `applyPull.ts:27,40` skips rows with a pending outbox entry but still moves the cursor past them, so they are never
+  pulled again.
+- One 400/413 response marks the whole batch dead (`syncManager.ts:138`).
+- The auth token is saved before local rows are adopted (`auth.ts:18,26,32`); a failure between the two, or switching
+  accounts, leaves rows with the wrong owner.
+
+Crashes and races
+- `applyPull.ts:16`, `syncManager.ts:149,165` and `user.ts:50` open transactions without `withDbLock` (`db/client.ts`).
+- `api.ts:41` parses JSON before checking `res.ok`, so an HTML error page throws the wrong error.
+- The settings store isn't reloaded after a pull.
+- `/sync/pull` runs in a transaction with Prisma's default 5 s timeout (`pull.ts:39`).
+
+Security
+- The placeholder JWT secret from `.env.example` passes validation.
+- Docker exposes Postgres and Redis on all interfaces.
+- Sign-in and registration have no rate limit.
+
+Wrong results
+- `volume.service.ts:26` ignores `countsTowardVolume`; `push.ts:117-119` doesn't recompute after edits; PR jobs can
+  race each other (`enqueue.ts:26`).
+- Registering an existing email returns 500 instead of 409 (`auth.routes.ts:32`).
+- The telemetry heart-rate range is stricter on the server than in the app, so good samples can be refused.
+- The migrations folder named above is missing from the repo, and the hypertable index differs from `schema.prisma`.
