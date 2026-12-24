@@ -1,7 +1,7 @@
 # Pack opening: phone test
 
-Status: **built and on Daniel's phone** (24 Dec 2026), waiting for Daniel's verdict. The code (`labs/pack-opening`)
-is not in git yet.
+Status: **built and on Daniel's phone** (24 Dec 2026), waiting for Daniel's verdict. The code is in
+`labs/pack-opening`.
 
 Measured on the phone (120 Hz): 99% of frames on time in 8 of 8 openings, slowest 20 to 33 ms. The whole test app is
 39 MB; Skia is about 10 MB of that.

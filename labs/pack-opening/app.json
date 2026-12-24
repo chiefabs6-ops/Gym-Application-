@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Pack Test",
+    "slug": "pack-test",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "backgroundColor": "#080A0E",
+    "icon": "../../apps/mobile/assets/branding/icon.png",
+    "assetBundlePatterns": ["assets/**/*"],
+    "android": {
+      "package": "com.gymlog.packtest",
+      "versionCode": 1,
+      "edgeToEdgeEnabled": true,
+      "permissions": ["VIBRATE"],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.ACTIVITY_RECOGNITION",
+        "android.permission.HIGH_SAMPLING_RATE_SENSORS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
+    },
+    "plugins": ["expo-audio", "expo-asset", "expo-font"]
+  }
+}

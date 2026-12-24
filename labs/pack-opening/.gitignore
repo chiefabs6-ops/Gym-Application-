@@ -1,0 +1,7 @@
+node_modules/
+/android/
+.expo/
+*.log
+assets/pictures/
+src/pictures.generated.ts
+/modules/*/android/build/
